@@ -1,7 +1,7 @@
 // 连接（profiles）：卡片展示健康状态/占用 + 探测 + 兼容能力
 import { useState } from "react";
 import { api } from "../api/client";
-import { useApi } from "../hooks/useApi";
+import { useApi, usePoll } from "../hooks/useApi";
 import { Badge, ModeBadge, Loading, ErrorState, Empty, copyText } from "../components/ui";
 import { useToast } from "../components/Toast";
 import { IconPlug, IconRefresh } from "../components/icons";
@@ -14,7 +14,7 @@ function healthBadge(h: string) {
 
 export function Profiles() {
   const { showToast } = useToast();
-  const page = useApi(() => api.profiles(), []);
+  const page = usePoll(() => api.profiles(), [], 4000); // 轮询：占用/健康状态实时反映服务器端变化
   const actors = useApi(() => api.actors(), []);
   const [checking, setChecking] = useState<string | null>(null);
 

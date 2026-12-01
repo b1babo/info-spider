@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { api } from "../api/client";
-import { useApi } from "../hooks/useApi";
+import { useApi, usePoll } from "../hooks/useApi";
 import { Empty, Loading, ErrorState, ModeBadge, ParamChips } from "../components/ui";
 import { RunModal } from "../components/RunModal";
 import { IconBlocks, IconPlay } from "../components/icons";
@@ -10,7 +10,7 @@ import { IconBlocks, IconPlay } from "../components/icons";
 export function Actors() {
   const nav = useNavigate();
   const list = useApi(() => api.actors(), []);
-  const profiles = useApi(() => api.profiles(), []);
+  const profiles = usePoll(() => api.profiles(), [], 5000); // 占用状态要新鲜，供 RunModal 禁用判定
   const [selected, setSelected] = useState<string | null>(null);
   const [running, setRunning] = useState<string | null>(null);
 
