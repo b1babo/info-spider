@@ -35,6 +35,9 @@ export function ResourceDetail() {
   const p = platformMeta(r.platform);
   const author = r.author?.display_name || r.author?.name;
   const likesSeries = (r.history ?? []).slice().reverse().map(h => h.like_count);
+  // keyword 类型（如 Google Suggest）：无指标/评论，hashtags 里的 seed:xxx 是种子词血缘
+  const isKeyword = r.resource_type === "keyword";
+  const seed = r.hashtags?.find(h => h.startsWith("seed:"))?.slice(5) ?? null;
 
   return (
     <div className="view-wrap fade-in" data-screen-label="资源详情">
@@ -66,7 +69,20 @@ export function ResourceDetail() {
           </div>
           <div className="detail-content">{r.content || r.description || "（无文本内容）"}</div>
 
-          {r.hashtags?.length > 0 && (
+          {isKeyword && seed && (
+            <div className="detail-sec">
+              <div className="sec-label">种子词血缘</div>
+              <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                <span className="tag" style={{ fontSize: 12.5, padding: "3px 10px" }}>种子：{seed}</span>
+                <Link to={`/resources?q=${encodeURIComponent(seed)}`} className="card-hint" style={{ color: "var(--accent)" }}>
+                  在资源库中搜索该种子 →
+                </Link>
+              </div>
+              {r.description && <div className="card-hint" style={{ marginTop: 6 }}>{r.description}</div>}
+            </div>
+          )}
+
+          {r.hashtags?.length > 0 && !(isKeyword && r.hashtags.every(h => h.startsWith("seed:"))) && (
             <div className="detail-sec">
               <div className="sec-label">话题标签</div>
               <div className="res-tags" style={{ marginTop: 0 }}>
@@ -75,20 +91,23 @@ export function ResourceDetail() {
             </div>
           )}
 
-          <div className="detail-sec">
-            <div className="sec-label">数据指标</div>
-            <div className="eng-grid" style={{ marginTop: 0 }}>
-              <MetricCell label="浏览" value={r.analytics?.views ?? 0} />
-              <MetricCell label="点赞" value={r.analytics?.likes ?? 0} />
-              <MetricCell label="回复" value={r.analytics?.replies ?? 0} />
-              <MetricCell label="分享" value={r.analytics?.shares ?? 0} />
-              <MetricCell label="收藏" value={r.analytics?.bookmarks ?? 0} />
-              <MetricCell label="引用" value={r.analytics?.references ?? 0} />
+          {!isKeyword && (
+            <div className="detail-sec">
+              <div className="sec-label">数据指标</div>
+              <div className="eng-grid" style={{ marginTop: 0 }}>
+                <MetricCell label="浏览" value={r.analytics?.views ?? 0} />
+                <MetricCell label="点赞" value={r.analytics?.likes ?? 0} />
+                <MetricCell label="回复" value={r.analytics?.replies ?? 0} />
+                <MetricCell label="分享" value={r.analytics?.shares ?? 0} />
+                <MetricCell label="收藏" value={r.analytics?.bookmarks ?? 0} />
+                <MetricCell label="引用" value={r.analytics?.references ?? 0} />
+              </div>
             </div>
-          </div>
+          )}
 
-          <div className="detail-sec">
-            <div className="sec-label">增长历史 · 共 {r.history?.length ?? 0} 次快照（捕获 {r.capture_count} 次）</div>
+          {!isKeyword && (
+            <div className="detail-sec">
+              <div className="sec-label">增长历史 · 共 {r.history?.length ?? 0} 次快照（捕获 {r.capture_count} 次）</div>
             {r.history?.length > 1 && (
               <div style={{ margin: "4px 0 10px", display: "flex", alignItems: "center", gap: 10 }}>
                 <span className="card-hint">点赞走势</span>
@@ -121,21 +140,24 @@ export function ResourceDetail() {
                 </table>
               </div>
             ) : <Empty>还没有快照 · 再次抓取该资源后会记录增长</Empty>}
-          </div>
+            </div>
+          )}
 
-          <div className="detail-sec">
-            <div className="sec-label">评论 · {r.comments?.length ?? 0} 条</div>
-            {r.comments?.length > 0 ? r.comments.map(c => (
-              <div className="comment" key={c.comment_id}>
-                <div className="comment-head">
-                  <span className="comment-author">{c.author_name ?? "匿名"}</span>
-                  {c.like_count > 0 && <span className="sub" style={{ display: "inline-flex", alignItems: "center", gap: 3 }}><IconHeart size={11} />{fmtNum(c.like_count)}</span>}
-                  {c.created_time && <span className="comment-time">{c.created_time}</span>}
+          {!isKeyword && (
+            <div className="detail-sec">
+              <div className="sec-label">评论 · {r.comments?.length ?? 0} 条</div>
+              {r.comments?.length > 0 ? r.comments.map(c => (
+                <div className="comment" key={c.comment_id}>
+                  <div className="comment-head">
+                    <span className="comment-author">{c.author_name ?? "匿名"}</span>
+                    {c.like_count > 0 && <span className="sub" style={{ display: "inline-flex", alignItems: "center", gap: 3 }}><IconHeart size={11} />{fmtNum(c.like_count)}</span>}
+                    {c.created_time && <span className="comment-time">{c.created_time}</span>}
+                  </div>
+                  <div className="comment-body">{c.content}</div>
                 </div>
-                <div className="comment-body">{c.content}</div>
-              </div>
-            )) : <Empty>没有抓取到评论</Empty>}
-          </div>
+              )) : <Empty>没有抓取到评论</Empty>}
+            </div>
+          )}
 
           <div className="detail-sec">
             <div className="sec-label">原始数据（raw JSON）</div>
@@ -159,6 +181,7 @@ export function ResourceDetail() {
               <div className="meta-row"><span className="meta-k">首次捕获</span><span className="meta-v">{fmtDate(r.first_seen_at)}</span></div>
               <div className="meta-row"><span className="meta-k">最近捕获</span><span className="meta-v">{fmtDate(r.last_seen_at)}</span></div>
               <div className="meta-row"><span className="meta-k">捕获次数</span><span className="meta-v num">{r.capture_count}</span></div>
+              {seed && <div className="meta-row"><span className="meta-k">种子词</span><span className="meta-v">{seed}</span></div>}
             </div>
           </div>
           {r.url && (
@@ -170,8 +193,9 @@ export function ResourceDetail() {
               </a>
             </div>
           )}
-          <div className="card rail-card">
-            <div className="sec-label">指标一览</div>
+          {!isKeyword && (
+            <div className="card rail-card">
+              <div className="sec-label">指标一览</div>
             <div className="res-stats" style={{ flexDirection: "column", alignItems: "flex-start", gap: 8 }}>
               <span><IconEye size={13} /> 浏览 {fmtNum(r.analytics?.views ?? 0)}</span>
               <span><IconHeart size={13} /> 点赞 {fmtNum(r.analytics?.likes ?? 0)}</span>
@@ -180,7 +204,8 @@ export function ResourceDetail() {
               <span><IconBookmark size={13} /> 收藏 {fmtNum(r.analytics?.bookmarks ?? 0)}</span>
               <span><IconWeb size={13} /> 引用 {fmtNum(r.analytics?.references ?? 0)}</span>
             </div>
-          </div>
+            </div>
+          )}
         </div>
       </div>
     </div>

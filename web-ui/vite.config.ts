@@ -1,11 +1,11 @@
 import { defineConfig, loadEnv } from "vite";
 import react from "@vitejs/plugin-react";
-import { resolve } from "path";
 
 // .env 在仓库根目录（INFO_SPIDER_SERVER_* / INFO_SPIDER_WEBUI_*），
 // loadEnv(prefix='') 会把 .env 与 process.env 合并 —— 经 main.py --web 启动
 // （环境变量已注入）或手动 npm run dev（直接读文件）都能拿到同一组配置。
-const env = loadEnv("", resolve(import.meta.dirname, ".."), "");
+// vite 以 web-ui/ 为工作目录，".." 即仓库根。
+const env = loadEnv("", "..", "");
 
 // 通配绑定（0.0.0.0/::/空）归一化为 localhost 供代理回连；IPv6 字面量加方括号
 function connectHost(h = ""): string {

@@ -143,9 +143,10 @@ class GoogleSuggestActor(BaseActor):
             logger.error(f"Error fetching suggestions for '{keyword}': {e}")
             return []
 
-    def _build_keyword_resources(self, keywords: List[str]) -> List[Resource]:
-        """将关键词转换为 Resource 对象"""
+    def _build_keyword_resources(self, keywords: List[str], seed: str = None) -> List[Resource]:
+        """将关键词转换为 Resource 对象（hashtags 携带种子词血缘）"""
         import hashlib
+        from urllib.parse import quote
         resources = []
         timestamp = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime())
 
@@ -154,25 +155,26 @@ class GoogleSuggestActor(BaseActor):
             resource = Resource(
                 id=f"kw_{keyword_hash}",
                 resource_type="keyword",
-                resource_url=f"https://www.google.com/search?q={keyword}",
+                resource_url=f"https://www.google.com/search?q={quote(keyword)}",
                 resource_content=keyword,
-                description=f"Keyword: {keyword}",
+                description=f"搜索建议 · 种子词「{seed}」" if seed else "搜索建议关键词",
                 resource_platform="Google Suggest",
                 resource_platform_url="https://www.google.com",
                 resource_author_name="Google Suggest API",
+                hashtags=[f"seed:{seed}"] if seed else [],
                 resource_create_time=timestamp,
             )
             resources.append(resource)
 
         return resources
 
-    async def _save_data(self, session, keywords: List[str]) -> Dict[str, Any]:
-        """保存关键词数据（即存即落库）"""
+    async def _save_data(self, session, keywords: List[str], seed: str = None) -> Dict[str, Any]:
+        """保存关键词数据（即存即落库，hashtags 记录种子词）"""
         if not keywords:
             return {"storage_stats": None}
 
         # 构建 Resource 对象
-        resources = self._build_keyword_resources(keywords)
+        resources = self._build_keyword_resources(keywords, seed=seed)
 
         # 保存到数据库
         stats = await session.save_resources(resources)
@@ -229,13 +231,14 @@ class GoogleSuggestActor(BaseActor):
             "language": language
         }
 
-        # 保存到数据库
-        save_result = await self._save_data(session, suggestions)
+        # 保存到数据库（血缘：种子词即 keyword 本身）
+        save_result = await self._save_data(session, suggestions, seed=keyword)
 
         return {
             "status": "success",
             "keyword": keyword,
             "count": len(suggestions),
+            "suggestions": suggestions,
             "storage_stats": save_result.get("storage_stats")
         }
 
@@ -321,8 +324,8 @@ class GoogleSuggestActor(BaseActor):
 
         logger.info(f"[expand_keywords] 扩展完成: {len(unique_suggestions)} 个唯一关键词")
 
-        # 保存到数据库
-        save_result = await self._save_data(session, unique_suggestions)
+        # 保存到数据库（hashtags 记录种子词血缘）
+        save_result = await self._save_data(session, unique_suggestions, seed=seed)
 
         # 导出分析结果
         export_file = await self._export_analysis(session, unique_suggestions)
@@ -331,6 +334,7 @@ class GoogleSuggestActor(BaseActor):
             "status": "success",
             "seed": seed,
             "total_unique": results.get("total_unique", 0),
+            "keywords": unique_suggestions,  # 供 batch_expand 等调用方使用
             "storage_stats": save_result.get("storage_stats"),
             "analysis_file": export_file
         }
@@ -348,10 +352,12 @@ class GoogleSuggestActor(BaseActor):
 
         all_results = {}
         all_keywords = []
+        stats_list = []
 
         for i, seed in enumerate(seeds):
             logger.info(f"[batch_expand] 处理种子 {i+1}/{len(seeds)}: {seed}")
 
+            # expand_keywords 内部已按种子落库（hashtags 带 seed 血缘），这里只聚合
             result = await self.action_expand_keywords(session, {
                 "seed": seed,
                 "alphabet": True,
@@ -361,13 +367,8 @@ class GoogleSuggestActor(BaseActor):
             })
 
             if result["status"] == "success":
-                # 限制数量
-                unique_keywords = list(set(
-                    result["results"]["base_suggestions"] +
-                    result["results"]["alphabet_expanded"] +
-                    result["results"]["question_expanded"] +
-                    result["results"]["modifier_expanded"]
-                ))[:max_per_seed]
+                # 限制数量（只影响返回与导出；落库已由 expand 完成全量）
+                unique_keywords = list(dict.fromkeys(result.get("keywords", [])))[:max_per_seed]
 
                 all_results[seed] = {
                     "seed": seed,
@@ -375,13 +376,20 @@ class GoogleSuggestActor(BaseActor):
                     "count": len(unique_keywords)
                 }
                 all_keywords.extend(unique_keywords)
+                if result.get("storage_stats"):
+                    stats_list.append(result["storage_stats"])
 
             # 延迟避免速率限制
             if i < len(seeds) - 1:
                 await asyncio.sleep(delay)
 
-        # 保存所有关键词
-        save_result = await self._save_data(session, all_keywords)
+        # 聚合各种子的落库统计（不再重复落库，避免 capture_count 虚增）
+        storage_stats = {
+            "total": sum(s.get("total", 0) for s in stats_list),
+            "added": sum(s.get("added", 0) for s in stats_list),
+            "updated": sum(s.get("updated", 0) for s in stats_list),
+            "skipped": sum(s.get("skipped", 0) for s in stats_list),
+        } if stats_list else None
 
         # 导出分析结果
         export_file = await self._export_analysis(session, all_keywords)
@@ -390,7 +398,8 @@ class GoogleSuggestActor(BaseActor):
             "status": "success",
             "total_seeds": len(seeds),
             "total_keywords": len(all_keywords),
-            "storage_stats": save_result.get("storage_stats"),
+            "results": all_results,
+            "storage_stats": storage_stats,
             "analysis_file": export_file
         }
 
