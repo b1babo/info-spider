@@ -1,0 +1,109 @@
+"""
+Actor 基类 —— 能力层。
+
+一个 Actor = 一类平台场景的能力包：
+- setup_actions() 注册业务 action（对外可见，通过 POST /sessions/{sid}/actions/{name} 调用）
+- init() / cleanup() 是生命周期钩子（不在公开 action 列表里）：
+  - init   由 POST /actors/{actor}/run 自动调用，初始化参数（url 等）随 run 传入
+  - cleanup 由 POST /sessions/{sid}/close 自动调用
+- action 签名统一为 handler(session, params)，session 提供 .page / .url / .save_resources()
+"""
+import logging
+from typing import Dict, Any, List, Optional, Callable, Awaitable, TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from src.sessions.session import Session
+
+# Action Handler 函数类型定义（仅异步）
+ActionHandler = Callable[["Session", Dict[str, Any]], Awaitable[Dict[str, Any]]]
+
+logger = logging.getLogger(__name__)
+
+
+class ActionNotFoundError(KeyError):
+    pass
+
+
+class BaseActor:
+    """Actor基类 - 定义平台特定的业务 Actions"""
+
+    actor_name: str = "base_actor"
+    actor_description: str = ""
+    # 运行模式：browser（需要连接浏览器）/ api（纯 HTTP 请求）
+    mode: str = "browser"
+
+    def __init__(self):
+        self._actions: Dict[str, Dict[str, Any]] = {}
+        self.setup_actions()
+
+    def setup_actions(self):
+        """注册此Actor支持的所有业务 Actions（子类实现）"""
+        return
+
+    # ===== 生命周期钩子（不注册为 action，由 SessionManager 调用） =====
+
+    async def init(self, session: "Session", params: Dict[str, Any]) -> Dict[str, Any]:
+        """会话初始化：由 run 端点自动调用。
+
+        默认行为：browser 模式且给了 url 就导航过去。
+        子类可覆盖（如 TwitterUserActor 会清理 URL）。
+        """
+        url = params.get("url") or session.url
+        if session.page and url:
+            await session.page.goto(url)
+        return {"status": "success", "message": "session initialized", "url": url}
+
+    async def cleanup(self, session: "Session") -> Dict[str, Any]:
+        """会话收尾：由 close 端点自动调用（页面/连接的释放由 SessionManager 负责）"""
+        return {"status": "success", "message": "session cleaned up"}
+
+    # ===== Action 注册与执行 =====
+
+    def register_action(
+        self,
+        name: str,
+        handler: ActionHandler,
+        description: str = "",
+        params_schema: Optional[Dict[str, Any]] = None
+    ):
+        """注册Action
+
+        Args:
+            name: Action名称
+            handler: Action处理函数（异步），签名 handler(session, params)
+            description: Action描述
+            params_schema: 参数schema定义
+        """
+        self._actions[name] = {
+            "handler": handler,
+            "description": description,
+            "schema": params_schema or {}
+        }
+        logger.debug(f"[{self.actor_name}] Registered action: {name}")
+
+    async def execute_action(self, session: "Session", action_name: str,
+                             action_params: Dict[str, Any]) -> Dict[str, Any]:
+        """执行Action（参数以请求传入为准，不再有预定义合并）"""
+        if action_name not in self._actions:
+            raise ActionNotFoundError(
+                f"Unknown action '{action_name}' for actor '{self.actor_name}'. "
+                f"Available actions: {', '.join(self._actions.keys())}"
+            )
+        handler = self._actions[action_name]["handler"]
+        return await handler(session, action_params or {})
+
+    # ===== 内省（GET /actors 用） =====
+
+    def list_actions(self) -> List[Dict[str, Any]]:
+        """列出所有公开的业务 Actions"""
+        return [
+            {
+                "name": name,
+                "description": info["description"],
+                "params": info["schema"]
+            }
+            for name, info in self._actions.items()
+        ]
+
+    def has_action(self, action_name: str) -> bool:
+        return action_name in self._actions

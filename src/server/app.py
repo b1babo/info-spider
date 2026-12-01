@@ -1,0 +1,88 @@
+"""
+FastAPI 应用工厂：注册路由、管理进程级单例（storage / profiles / sessions）的
+startup / shutdown，最后由 uvicorn 拉起。
+"""
+import logging
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import FastAPI
+
+from src.config import db_path
+from src.models import AppConfig
+from src.storage import init_storage
+from src.profiles.manager import ProfileManager
+from src.actors.registry import ActorRegistry
+from src.sessions.manager import SessionManager
+from src.server.errors import install_error_handlers
+from src.server.routes import actors, sessions, profiles, data
+
+logger = logging.getLogger(__name__)
+
+
+def create_app(config: AppConfig) -> FastAPI:
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        # ---- startup ----
+        app.state.config = config
+        app.state.storage = init_storage(db_path(config), config.storage.dedup)
+        app.state.profiles = ProfileManager(config.profiles)
+        app.state.sessions = SessionManager(app.state.storage, app.state.profiles)
+        ActorRegistry.discover()
+        logger.info(f"Server ready: {len(ActorRegistry._actors)} actors, "
+                    f"{len(config.profiles)} profiles, db={config.storage.path}")
+        yield
+        # ---- shutdown：收尾所有 session，释放浏览器，落库 ----
+        await app.state.sessions.close_all()
+        app.state.storage.close()
+        logger.info("Server shutdown complete")
+
+    app = FastAPI(
+        title="Info-Spider Server",
+        description="Actor × Session：能力即服务。POST /api/actors/{actor}/run 实例化 → session_id 调 action",
+        version="2.0.0",
+        lifespan=lifespan,
+    )
+    install_error_handlers(app)
+    # 业务接口统一挂在 /api 前缀下；/health 留在根路径供存活探测
+    app.include_router(actors.router, prefix="/api")
+    app.include_router(sessions.router, prefix="/api")
+    app.include_router(profiles.router, prefix="/api")
+    app.include_router(data.router, prefix="/api")
+
+    @app.get("/health")
+    async def health():
+        return {"status": "ok", "server": "info-spider"}
+
+    @app.get("/")
+    async def root():
+        return {
+            "server": "Info-Spider",
+            "version": "2.0.0",
+            "docs": "/docs",
+            "endpoints": {
+                "actors": "GET /api/actors",
+                "actor_detail": "GET /api/actors/{actor}",
+                "run": "POST /api/actors/{actor}/run  {profile, url, params} → session_id",
+                "sessions": "GET /api/sessions",
+                "invoke": "POST /api/sessions/{sid}/actions/{action}  {params}",
+                "close": "POST /api/sessions/{sid}/close",
+                "discard": "DELETE /api/sessions/{sid}",
+                "profiles": "GET /api/profiles",
+                "check_profile": "POST /api/profiles/{name}/check",
+                "resources": "GET /api/resources?platform=&actor=&q=&sort=&limit=&offset=",
+                "resource_detail": "GET /api/resources/{pk}",
+                "stats": "GET /api/stats",
+                "actions_log": "GET /api/actions-log",
+            },
+        }
+
+    return app
+
+
+def run_server(config: AppConfig):
+    """阻塞式启动（CLI --server start 调用；PID 文件由 CLI 写/删）"""
+    import uvicorn
+    app = create_app(config)
+    logger.info(f"Starting Info-Spider server on http://{config.server.host}:{config.server.port}")
+    uvicorn.run(app, host=config.server.host, port=config.server.port, log_level="info")

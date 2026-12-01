@@ -1,0 +1,55 @@
+"""数据路由（只读，给 Web UI / 导出）：/resources · /stats · /actions-log"""
+from typing import Optional
+
+from fastapi import APIRouter, Depends, Query
+
+from src.server.deps import get_storage
+from src.storage import Storage
+from src.server import errors
+
+router = APIRouter(tags=["data"])
+
+
+@router.get("/resources")
+async def query_resources(
+    platform: Optional[str] = Query(None, description="平台 slug：x / reddit / product_hunt ..."),
+    actor: Optional[str] = Query(None, description="能力名过滤"),
+    resource_type: Optional[str] = Query(None),
+    q: Optional[str] = Query(None, description="内容/作者关键词"),
+    sort: str = Query("last_seen", pattern="^(last_seen|created|likes|views)$"),
+    limit: int = Query(20, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+    storage: Storage = Depends(get_storage),
+):
+    return await storage.resources.query(
+        platform=platform, actor=actor, q=q, sort=sort,
+        resource_type=resource_type, limit=limit, offset=offset,
+    )
+
+
+@router.get("/resources/{pk}")
+async def get_resource(pk: int, storage: Storage = Depends(get_storage)):
+    detail = await storage.resources.get_detail(pk)
+    if not detail:
+        raise errors.ResourceNotFound(f"Resource not found: pk={pk}")
+    return detail
+
+
+@router.get("/stats")
+async def stats(storage: Storage = Depends(get_storage)):
+    import asyncio
+    return await asyncio.to_thread(storage.resources.stats_sync)
+
+
+@router.get("/actions-log")
+async def actions_log(
+    session_id: Optional[str] = None,
+    actor: Optional[str] = None,
+    action: Optional[str] = None,
+    limit: int = Query(50, ge=1, le=500),
+    offset: int = Query(0, ge=0),
+    storage: Storage = Depends(get_storage),
+):
+    return await storage.action_log.query(
+        session_id=session_id, actor=actor, action=action, limit=limit, offset=offset
+    )

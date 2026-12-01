@@ -1,0 +1,310 @@
+"""
+CLI —— 纯 HTTP 客户端（服务器模式）。
+
+python main.py --server start | stop | status
+python main.py --actors | --actor NAME | --profiles | --check-profile NAME | --sessions
+python main.py --run ACTOR [--profile P] [--url U] [--params '{}']      → session_id
+python main.py --session SID --action NAME [--action-params '{}']
+python main.py --session SID --close
+python main.py --resources [--platform x] [--query 关键词] [--limit 20] [--sort likes]
+python main.py --resource 12
+python main.py --stats
+"""
+import argparse
+import json
+import logging
+import os
+import platform
+import signal
+import subprocess
+import sys
+import time
+
+import httpx
+
+from src.config import load_config
+
+logger = logging.getLogger(__name__)
+
+PID_FILE = ".actor_server.pid"
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description="Info-Spider - Actor × Session 浏览器自动化系统"
+    )
+
+    # 服务器
+    parser.add_argument("--server", choices=["start", "stop", "status"],
+                        help="服务器操作: start/stop/status")
+    parser.add_argument("--server-host", type=str, default=None)
+    parser.add_argument("--server-port", type=int, default=None)
+
+    # 发现
+    parser.add_argument("--actors", action="store_true", help="列出所有能力")
+    parser.add_argument("--actor", type=str, help="查看某个能力的 action 清单")
+    parser.add_argument("--profiles", action="store_true", help="列出所有连接配置")
+    parser.add_argument("--check-profile", type=str, help="检测连接（CDP 探测）")
+
+    # 会话
+    parser.add_argument("--sessions", action="store_true", help="列出活跃会话")
+    parser.add_argument("--run", type=str, metavar="ACTOR",
+                        help="实例化会话: --run ACTOR --profile P --url U")
+    parser.add_argument("--profile", type=str, help="连接配置名（唯一兼容时省略）")
+    parser.add_argument("--url", type=str, help="目标 URL")
+    parser.add_argument("--params", type=str, help="其余初始化参数，JSON")
+    parser.add_argument("--session", type=str, metavar="SESSION_ID",
+                        help="配合 --action / --close 使用")
+    parser.add_argument("--action", type=str, help="要执行的业务 action")
+    parser.add_argument("--action-params", type=str, help="action 参数，JSON")
+    parser.add_argument("--close", action="store_true", help="关闭 --session 指定的会话")
+
+    # 数据
+    parser.add_argument("--resources", action="store_true", help="查询资源库")
+    parser.add_argument("--platform", type=str, help="平台 slug 过滤")
+    parser.add_argument("--query", type=str, help="关键词搜索")
+    parser.add_argument("--sort", type=str, default="last_seen",
+                        choices=["last_seen", "created", "likes", "views"])
+    parser.add_argument("--limit", type=int, default=20)
+    parser.add_argument("--resource", type=int, metavar="PK", help="查看资源详情（含历史快照）")
+    parser.add_argument("--stats", action="store_true", help="总览统计")
+
+    # 兼容配置路径
+    parser.add_argument("--config", type=str, default="config.yaml")
+    return parser
+
+
+def server_url(args) -> str:
+    host = args.server_host or "127.0.0.1"
+    port = args.server_port or 7666
+    return f"http://{host}:{port}"
+
+
+def check_server(url: str) -> bool:
+    try:
+        return httpx.get(f"{url}/health", timeout=5).status_code == 200
+    except Exception:
+        return False
+
+
+def die(msg: str):
+    logger.error(msg)
+    sys.exit(1)
+
+
+def api(url_base: str, method: str, path: str, **kwargs) -> dict:
+    """调 API；非 2xx 直接打印 detail 并退出（path 自动加 /api 前缀）"""
+    if not path.startswith("/api"):
+        path = "/api" + path
+    try:
+        resp = httpx.request(method, f"{url_base}{path}", timeout=120, **kwargs)
+    except Exception as e:
+        die(f"请求失败: {e}")
+    if resp.status_code >= 400:
+        try:
+            detail = resp.json().get("detail", resp.text)
+        except Exception:
+            detail = resp.text
+        die(f"HTTP {resp.status_code}: {detail}")
+    return resp.json()
+
+
+def pretty_json(obj):
+    print(json.dumps(obj, ensure_ascii=False, indent=2))
+
+
+# ---------- 服务器 ----------
+
+def handle_server(args):
+    url = server_url(args)
+
+    if args.server == "start":
+        if check_server(url):
+            logger.info(f"服务器已在运行: {url}")
+            return
+        config = load_config(args.config)
+        host = args.server_host or config.server.host
+        port = args.server_port or config.server.port
+        logger.info(f"正在启动服务器 http://{host}:{port} （PID 文件: {PID_FILE}）")
+        with open(PID_FILE, "w") as f:
+            f.write(str(os.getpid()))
+        try:
+            from src.server.app import run_server
+            run_server(config)
+        except KeyboardInterrupt:
+            logger.info("\n服务器已停止")
+        finally:
+            if os.path.exists(PID_FILE):
+                os.remove(PID_FILE)
+
+    elif args.server == "status":
+        if not check_server(url):
+            logger.info(f"✗ 服务器未运行: {url}")
+            return
+        result = api(url, "GET", "/sessions")
+        sessions = result.get("sessions", [])
+        logger.info(f"✓ 服务器运行中: {url} · 活跃会话 {len(sessions)}")
+        for s in sessions:
+            logger.info(f"  - {s['session_id']}: {s['actor']} @ {s['profile']} ({s['status']})")
+
+    elif args.server == "stop":
+        if not os.path.exists(PID_FILE):
+            die(f"服务器未运行（未找到 {PID_FILE}）")
+        with open(PID_FILE) as f:
+            pid = int(f.read().strip())
+        logger.info(f"正在停止服务器 (PID: {pid})...")
+        try:
+            if platform.system() == "Windows":
+                subprocess.run(["taskkill", "/F", "/PID", str(pid)], check=True)
+            else:
+                os.kill(pid, signal.SIGTERM)
+            for _ in range(10):
+                try:
+                    os.kill(pid, 0)
+                    time.sleep(0.5)
+                except ProcessLookupError:
+                    break
+            logger.info("服务器已停止")
+        except (ProcessLookupError, subprocess.CalledProcessError):
+            logger.info("服务器进程不存在")
+        finally:
+            if os.path.exists(PID_FILE):
+                os.remove(PID_FILE)
+
+
+# ---------- 发现 ----------
+
+def handle_discovery(args, url):
+    if args.actors:
+        result = api(url, "GET", "/actors")["actors"]
+        print(f"\n=== 可用能力 ({len(result)}) ===")
+        for a in result:
+            print(f"  • {a['name']}  [{a['mode']}]  {len(a['actions'])} 个 action")
+            print(f"    {a['description']}")
+        return True
+
+    if args.actor:
+        a = api(url, "GET", f"/actors/{args.actor}")
+        print(f"\n=== {a['name']}  [{a['mode']}] ===")
+        print(f"  {a['description']}  (class: {a['class']})")
+        print(f"  启动: python main.py --run {a['name']} --profile <P> --url <U>\n")
+        for ac in a["actions"]:
+            print(f"  ▸ {ac['name']}  {ac['description']}")
+            for p in ac.get("params", {}).get("params", []):
+                req = "必填" if p.get("required") else f"默认 {p.get('default', '—')}"
+                print(f"      {p.get('name')}: {p.get('type')} ({req}) {p.get('description', '')}")
+        return True
+
+    if args.profiles:
+        result = api(url, "GET", "/profiles")["profiles"]
+        print(f"\n=== 连接配置 ({len(result)}) ===")
+        for p in result:
+            busy = f" · 占用中({p['busy_by']})" if p["busy"] else ""
+            print(f"  • {p['name']}  [{p['mode']}]  {p['health']}{busy}")
+            print(f"    {p['target']}")
+        return True
+
+    if args.check_profile:
+        pretty_json(api(url, "POST", f"/profiles/{args.check_profile}/check"))
+        return True
+
+    return False
+
+
+# ---------- 会话 ----------
+
+def handle_sessions(args, url):
+    if args.sessions:
+        result = api(url, "GET", "/sessions")["sessions"]
+        print(f"\n=== 活跃会话 ({len(result)}) ===")
+        for s in result:
+            print(f"  • {s['session_id']}  {s['actor']} @ {s['profile']} ({s['status']})")
+            print(f"    url: {s['url']} · 已执行: {', '.join(s['actions_done']) or '—'}")
+        return True
+
+    if args.run:
+        params = json.loads(args.params) if args.params else {}
+        body = {"profile": args.profile, "url": args.url, "params": params}
+        s = api(url, "POST", f"/actors/{args.run}/run", json=body)
+        print(f"\n会话已创建!")
+        print(f"  session_id: {s['session_id']}")
+        print(f"  actor: {s['actor']} · profile: {s['profile']} · url: {s['url']}")
+        print(f"\n下一步调 action:")
+        print(f"  python main.py --session {s['session_id']} --action <name> [--action-params '{{}}']")
+        print(f"收尾:")
+        print(f"  python main.py --session {s['session_id']} --close")
+        return True
+
+    if args.session:
+        if args.close:
+            pretty_json(api(url, "POST", f"/sessions/{args.session}/close"))
+            return True
+        if args.action:
+            params = json.loads(args.action_params) if args.action_params else {}
+            result = api(url, "POST", f"/sessions/{args.session}/actions/{args.action}",
+                         json={"params": params})
+            print(f"\n执行 {args.action} → {result.get('status', '?')}")
+            pretty_json(result)
+            return True
+        pretty_json(api(url, "GET", f"/sessions/{args.session}"))
+        return True
+
+    return False
+
+
+# ---------- 数据 ----------
+
+def handle_data(args, url):
+    if args.resources:
+        q = f"?platform={args.platform or ''}&q={args.query or ''}&sort={args.sort}&limit={args.limit}"
+        result = api(url, "GET", "/resources" + q)
+        print(f"\n=== 资源库: 共 {result['total']} 条（显示前 {len(result['items'])}） ===")
+        for r in result["items"]:
+            a = r["analytics"]
+            print(f"  • [{r['pk']}] {r['platform']} · {r['author']['name']} · ♥{a['likes']}")
+            print(f"    {(r['content'] or r['description'])[:80]}")
+            print(f"    {r['url']}")
+        return True
+
+    if args.resource:
+        pretty_json(api(url, "GET", f"/resources/{args.resource}"))
+        return True
+
+    if args.stats:
+        pretty_json(api(url, "GET", "/stats"))
+        return True
+
+    return False
+
+
+def main():
+    from src import logging_setup
+    logging_setup.setup_logging()
+
+    args = build_parser().parse_args()
+    url = server_url(args)
+
+    if args.server:
+        handle_server(args)
+        return
+
+    # 其余命令都是 HTTP 客户端：先确认服务器在线
+    if not check_server(url):
+        die(f"服务器未运行: {url} —— 先执行 python main.py --server start")
+
+    if handle_discovery(args, url):
+        return
+    if handle_sessions(args, url):
+        return
+    if handle_data(args, url):
+        return
+
+    logger.info("使用说明:")
+    logger.info("  启动服务器: python main.py --server start")
+    logger.info("  查看能力:   python main.py --actors")
+    logger.info("  新建会话:   python main.py --run twitter_user_actor --profile twitter --url https://x.com/elonmusk")
+    logger.info("  调 action:  python main.py --session sess_xxx --action scroll_and_extract --action-params '{}'")
+
+
+if __name__ == "__main__":
+    main()

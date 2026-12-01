@@ -4,290 +4,227 @@ Info-Spider 项目开发指南 - 给 Claude Code 的说明文档。
 
 ## 项目概述
 
-Info-Spider 是一个C/S 架构的浏览器自动化系统，用于从社交平台（Twitter/X、Reddit、Product Hunt、Google Trends）抓取数据。采用服务器-客户端架构：服务器常驻进程保持浏览器连接，CLI 通过 HTTP API 交互式执行操作。
+Info-Spider 是一个 C/S 架构的数据采集系统，用于从社交平台（Twitter/X、Reddit、Product Hunt、Google、Bing）抓取数据。服务器常驻进程管理浏览器连接与 SQLite 存储，CLI / HTTP API 通过 **Actor × Session** 模型交互式执行操作。
+
+### 概念模型（只有 3 个名词）
+
+| 概念 | 是什么 | 来源 |
+|---|---|---|
+| **Actor** | 内置能力包，注册一组 action（封装好的 Playwright 页面操作 / API 调用） | `src/actors/` 自动发现 |
+| **Profile** | 连接配置：远程浏览器 CDP 端口，或 API 密钥/代理 | `config.yaml` |
+| **Session** | actor 的一次运行实例 = actor + profile + 初始化参数 | `POST /api/actors/{actor}/run` 创建 |
+
+**没有 task、没有任务模板、没有调度。** 使用流程：`run`（拿 session_id）→ 反复调 action → `close`。详见 `docs/api-design.md`。
 
 ## 核心架构
 
-### 服务器模式 (推荐)
+```
+src/
+├── models.py              # Pydantic 数据模型 + AppConfig/Profile/DedupConfig
+├── config.py              # load_config / db_path
+├── cli.py                 # argparse CLI（main.py 的薄入口指向这里）
+├── api_client.py          # api 模式 actor 共用的 httpx 客户端
+├── utils.py / url_normalizer.py / page_extract.py / logging_setup.py
+├── actors/
+│   ├── base.py            # BaseActor：register_action / init / cleanup 生命周期
+│   ├── registry.py        # pkgutil 自动发现 src/actors/** 下的 BaseActor 子类
+│   ├── twitter/           # user, trending, random_reading, tweet, article
+│   ├── reddit/            # community, post
+│   ├── google/            # trends, suggest(api), search
+│   ├── bing/              # search
+│   └── product_hunt/      # hunt(api)
+├── browser/connector.py   # BrowserConnection: CDP 连接 + context/page 生命周期
+├── profiles/manager.py    # ProfileManager: 占用锁(409)/健康探测/列表
+├── sessions/
+│   ├── session.py         # Session: 内存指针, page/api_client, save_resources
+│   └── manager.py         # SessionManager: run → invoke → close, tombstone(410)
+├── storage/
+│   ├── database.py        # sqlite3 WAL + 线程锁, schema(resources/analytics_history/...)
+│   ├── resources.py       # UPSERT + 全局去重 + 增长快照 + 查询
+│   ├── action_log.py      # action_runs 执行历史
+│   └── __init__.py        # Storage facade / init_storage
+└── server/
+    ├── app.py             # create_app + lifespan + run_server(uvicorn)
+    ├── routes/            # actors.py sessions.py profiles.py data.py
+    ├── schemas.py         # HTTP DTO（与 src/models.py 领域模型分离）
+    ├── deps.py            # 从 app.state 取依赖
+    └── errors.py          # AppError 族 → HTTP 状态码
+```
 
-**ActorServer** (`core/actor_server.py`): FastAPI 服务器，常驻进程保持所有浏览器连接
+**依赖方向（铁律）**：`server → sessions → actors → browser/profiles → storage`，只准向下依赖。HTTP DTO（`server/schemas.py`）与领域模型（`src/models.py`）分离。
 
-- 常驻内存，管理所有 `TaskInstance`
-- 提供 REST API 执行 Actions
-- 支持远程浏览器连接
+### SessionManager (`src/sessions/manager.py`)
 
-**TaskInstance** (`core/task_instance.py`): 任务运行实例
+- `run(actor, profile, url, params)`：查 registry → 校验 mode 匹配 → 占用 profile（冲突 409）→ 建 Session + CDP 连接 → `actor.init()`。唯一兼容 profile 时可省略 profile 参数
+- `invoke(session_id, action, params)`：执行业务 action，写入 action_runs 日志
+- `close(session_id, force)`：`actor.cleanup()` → 关连接 → 释放 profile；关闭后保留 tombstone，再访问返回 410
+- session 不持久化：服务器重启即失效，数据无损（数据即存即落库）
 
-- 包含 `task_id`、`task_config`、`profile`、`actor`
-- 管理 BrowserContext 和 Page
-- `get_data_dir()`: 返回任务专属目录 `data/tasks/{task_id}/`
+### BaseActor (`src/actors/base.py`)
 
-**BaseActor** (`core/base_actor.py`): Actor 基类
+- 类属性：`actor_name` / `actor_description` / `mode`（`"browser"` 或 `"api"`）
+- `setup_actions()` 中 `register_action(name, handler, description, params_schema)` 注册业务 action
+- handler 签名：`async def handler(self, session, params) -> Dict`，返回至少含 `"status"`
+- 生命周期：`async def init(self, session, params)`（默认：有 url 则导航；可覆写做登录/搜索页跳转）、`async def cleanup(self, session)`（停止标志位；**不要**自己关 page，连接由 SessionManager 收）
+- create / status / close **不是** action：`run` 即 create，`GET /api/sessions/{sid}` 即 status，close 端点即 close
 
-- 所有平台 Actor 继承此类
-- 注册 Actions (`setup_actions()`, `register_action()`)
-- Action 处理函数签名: `async def handler(self, task, params) -> Dict`
+### 数据模型 (`src/models.py`)
 
-### 数据模型 (`core/models.py`)
+`Resource`（含 `platform` slug 与 `Analytics`）、`Comment`、`Author`、`Analytics`（6 项指标）、`Profile`、`DedupConfig`、`AppConfig`。平台 slug：x / reddit / product_hunt / google_trends / google_suggest / google_search / bing。
 
-**配置模型:**
-- `AppConfig`: 根配置
-- `Profile`: 浏览器/API 配置 (mode, port, browser_host, browser_type)
-- `TaskConfig`: 任务配置 (name, url, actor, use_profile, actions, cron, dedup)
-- `ActionConfig`: Action 配置 (enabled, action, params)
-- `DedupConfig`: 去重配置 (enabled, strategy, ttl_days, url_normalize)
+## HTTP API
 
-**数据模型:**
-- `Resource`: 基础资源 (url, content, author, analytics, hashtags)
-- `Comment`: 评论资源
-- `Author`: 作者信息
-- `Analytics`: 统计数据 (view_count, like_count, etc.)
+业务接口统一挂 `/api` 前缀；`/health` 留在根路径供存活探测。
 
-### 配置文件 (`config.yaml`)
+```
+GET  /health                          GET /                        # 端点地图
+GET  /api/actors          GET /api/actors/{name}           POST /api/actors/{name}/run   → 201 session_id
+GET  /api/sessions        GET /api/sessions/{sid}          POST /api/sessions/{sid}/actions/{action}
+POST  /api/sessions/{sid}/close          DELETE /api/sessions/{sid}       # force 丢弃
+GET  /api/profiles        GET /api/profiles/{name}         POST /api/profiles/{name}/check
+GET  /api/resources       GET /api/resources/{pk}          GET /api/stats        GET /api/actions-log
+```
+
+错误语义：未知 actor/action/session → 404；已关闭 session → 410；profile 缺失/模式不匹配 → 400；被占用 → 409；上游连不上 → 503；**action 执行了但抓取失败 → 200 + `{"status": "error"}`**（业务错误不占 5xx）。
+
+## 开发命令
+
+```bash
+# 服务器（默认 http://127.0.0.1:7666，PID 文件 .actor_server.pid）
+python main.py --server start
+python main.py --server status
+python main.py --server stop
+
+# 发现
+python main.py --actors                  # 能力清单（含各 actor 的 action 与参数 schema）
+python main.py --actor twitter_user_actor
+python main.py --profiles
+python main.py --check-profile twitter   # CDP 探测 → online/offline
+
+# 会话生命周期
+python main.py --run twitter_user_actor --profile twitter --url https://x.com/elonmusk
+python main.py --session sess_xxx --action scroll_and_extract \
+  --action-params '{"scroll_times": 20, "max": 100}'
+python main.py --session sess_xxx --close
+python main.py --sessions
+
+# 数据
+python main.py --resources --platform x --query ai --sort likes --limit 20
+python main.py --resource 42             # 详情（含 analytics 增长历史）
+python main.py --stats
+```
+
+注意：用 `.venv/bin/python` 运行（系统 python3 缺 playwright）。
+
+## Actor 开发指南
+
+```python
+"""src/actors/my_platform/hunt.py"""
+from typing import Any, Dict
+from src.actors.base import BaseActor
+from src.models import Resource
+
+class MyPlatformActor(BaseActor):
+    actor_name = "my_platform_actor"
+    actor_description = "我的平台 Actor"
+    mode = "browser"                     # 或 "api"
+
+    def setup_actions(self):
+        self.resources = []              # 实例状态在这里初始化
+        self.register_action(
+            "extract_data", self.action_extract_data,
+            description="提取数据",
+            params_schema={"params": [{"name": "max", "type": "integer",
+                                       "required": False, "default": 100}]},
+        )
+
+    async def init(self, session, params):
+        """run 时调用：导航/校验。url 已在 session.url，也可用 params 覆盖"""
+        url = params.get("url") or session.url
+        await session.page.goto(url)
+        return {"status": "success", "url": session.page.url}
+
+    async def cleanup(self, session):
+        self.stop_flag = True            # 只设标志位，别关 page
+        return {"status": "success"}
+
+    async def action_extract_data(self, session, params):
+        elements = await session.page.locator(".item").all()
+        for el in elements[: params.get("max", 100)]:
+            self.resources.append(Resource(...))
+        # 数据即存即落库：立即 UPSERT 进 SQLite（含去重与增长快照）
+        stats = await session.save_resources(self.resources)
+        return {"status": "success", "total": len(self.resources), "storage_stats": stats}
+```
+
+约定：
+
+1. 命名：类 `CamelCase`，文件 `snake_case`；新增 actor 放 `src/actors/<平台>/` 下即被自动发现
+2. 所有 handler `async`，返回 `Dict[str, Any]` 且含 `"status"`
+3. 抓取产物用 `await session.save_resources(resources)` 直接落库（返回 `{"total","added","updated","skipped"}`）
+4. 文件落盘用 `session.get_data_dir()`（`data/sessions/{sid}/`）
+5. 日志：`logger = logging.getLogger(__name__)`
+6. api 模式 actor 用 `session.api_client`（httpx，自动带 profile 的代理配置）
+
+## config.yaml
 
 ```yaml
+server:
+  host: "127.0.0.1"
+  port: 7666
+
+storage:
+  path: "data/spider.db"
+  dedup: { strategy: "both", url_normalize: true, ttl_days: 30 }   # none|id|url|both
+
 profiles:
   - name: "twitter"
     mode: "browser"
-    browser_host: "192.168.2.119"  # 远程浏览器IP
+    browser_host: "192.168.2.119"      # 远程浏览器 IP
     port: 9222
     browser_type: "msedge"
 
   - name: "product_hunt"
     mode: "api"
-    params:
-      api_key: "..."
+    params: { api_key: "..." }
 
-actors:
-  - name: "twitter_user_actor"
-    class: "TwitterUserActor"
-    description: "..."
-
-tasks:
-  - name: "github_tweets"
-    url: "https://x.com/GitHub_Daily"
-    actor: "twitter_user_actor"
-    use_profile: "twitter"
-    enable: true
-    actions:
-      - action: "create"
-        params:
-          url: "https://x.com/GitHub_Daily"
-        enabled: true
-      - action: "scroll_and_extract"
-        params:
-          scroll_times: 20
-          max: 100
-        enabled: true
+  - name: "api_with_proxy"
+    mode: "api"
+    proxy: "http://127.0.0.1:20171"
+    params: { token: "..." }
 ```
 
-## 开发命令
+`tasks:` / `actors:` 段已删除 —— actor 目录自动发现，任务概念不存在。
 
-### 服务器操作
+## 去重与增长历史
 
-```bash
-# 启动服务器 (默认 http://127.0.0.1:7666)
-python main.py --server start
-
-# 查看服务器状态
-python main.py --server status
-
-# 停止服务器
-python main.py --server stop
-```
-
-### Actor 交互
-
-```bash
-# 列出任务模板 (配置文件中定义的任务)
-python main.py --list-templates
-
-# 列出活跃的任务实例 (已创建的实例)
-python main.py --list-instances
-
-# 列出可用 Actors
-python main.py --list-actors
-
-# 创建任务实例 (使用任务模板名称)
-python main.py --create-task github_tweets
-
-# 执行 Action (使用 task_id)
-python main.py --task-id task_abc123 --action scroll_and_extract
-
-# 执行带参数的 Action
-python main.py --task-id task_abc123 --action search_trends --action-params '{"keyword": "AI"}'
-
-# 关闭任务实例并保存数据
-python main.py --close-task task_abc123
-```
-
-## Actor 开发指南
-
-### 创建新 Actor
-
-```python
-"""actors/my_platform_actor.py"""
-from core.base_actor import BaseActor
-from core.models import Resource
-import logging
-
-logger = logging.getLogger(__name__)
-
-class MyPlatformActor(BaseActor):
-    actor_name = "my_platform_actor"
-    actor_description = "我的平台 Actor"
-
-    def setup_actions(self):
-        self.register_action(
-            "create",
-            self.action_create,
-            description="创建任务并导航到页面",
-            params_schema={
-                "params": [
-                    {"name": "url", "type": "string", "required": True}
-                ]
-            }
-        )
-
-        self.register_action(
-            "extract_data",
-            self.action_extract_data,
-            description="提取数据",
-            params_schema={
-                "params": [
-                    {"name": "max", "type": "integer", "required": False, "default": 100}
-                ]
-            }
-        )
-
-    async def action_create(self, task, params):
-        """导航到目标页面"""
-        url = params.get('url')
-        await task.page.goto(url)
-        return {"status": "success", "url": task.page.url}
-
-    async def action_extract_data(self, task, params):
-        """提取数据"""
-        max_items = params.get('max', 100)
-        # 使用 task.page 进行操作
-        elements = await task.page.locator('.item').all()
-
-        resources = []
-        for el in elements[:max_items]:
-            # 提取逻辑...
-            resource = Resource(
-                id=...,
-                resource_url=...,
-                resource_content=...,
-                # ...
-            )
-            resources.append(resource)
-
-        return {
-            "status": "success",
-            "count": len(resources),
-            "resources": resources
-        }
-```
-
-### 任务专属数据目录
-
-Actor 可以使用 `task.get_data_dir()` 获取任务专属目录：
-
-```python
-async def action_download(self, task, params):
-    download_dir = task.get_data_dir()  # data/tasks/{task_id}/
-    download_dir.mkdir(parents=True, exist_ok=True)
-
-    # 保存文件到任务目录
-    csv_path = download_dir / "data.csv"
-    # ...
-```
-
-### 数据存储
-
-```python
-from core.task_storage import TaskStorage
-
-async def action_close(self, task, params):
-    if self.resources:
-        storage = TaskStorage()
-        raw_file = storage.save_raw_result(task.task_config.name, self.resources)
-        stats = storage.merge_to_database(task.task_config.name, self.resources)
-    return {"status": "success", "saved_to": str(raw_file)}
-```
-
-## 项目结构
-
-```
-info-spider/
-├── main.py                 # 入口点 (CLI/服务器)
-├── config.yaml             # 配置文件
-├── core/
-│   ├── models.py           # Pydantic 数据模型
-│   ├── base_actor.py       # Actor 基类
-│   ├── actor_server.py     # FastAPI 服务器
-│   ├── task_instance.py    # TaskInstance 管理
-│   ├── task_storage.py     # SQLite 数据存储
-│   ├── actor_registry.py   # Actor 注册表
-│   ├── plugin_loader.py    # Actor 发现加载
-│   ├── profile_manager.py  # 浏览器配置管理
-│   └── setup_logging.py    # 日志配置
-├── actors/                 # 平台 Actors
-│   ├── twitter_user.py
-│   ├── reddit_community_actor.py
-│   ├── google_trends_actor.py
-│   └── ...
-├── data/
-│   └── tasks/              # 任务专属数据
-│       └── {task_id}/
-├── logs/                   # 日志文件 (7天轮转)
-└── tests/                  # 测试文件
-```
-
-## 重要约定
-
-1. **命名**: Actor 类名使用 `CamelCase`，文件名使用 `snake_case`
-2. **异步**: 所有 Action 处理函数必须是 `async`
-3. **返回值**: Action 返回 `Dict[str, Any]`，至少包含 `"status"` 键
-4. **目录**: 使用 `task.get_data_dir()` 获取任务专属目录
-5. **日志**: 使用 `logger = logging.getLogger(__name__)`
-6. **模型**: 所有数据使用 `core/models.py` 中的 Pydantic 模型
+全局 `storage.dedup` 配置：`strategy` 为 `id`（平台资源 ID）/`url`（规范化 URL）/`both`（任一命中）/`none`。命中 → UPDATE（`capture_count+1`、`last_seen_at` 刷新）并向 `analytics_history` 插入一条快照；未命中 → INSERT。`ttl_days` 清理过期快照。
 
 ## 远程浏览器
 
-支持连接到远程 Windows 机器上的浏览器：
+```bash
+# Windows 上启动（每个 profile 一个端口/实例目录）
+msedge.exe --remote-debugging-port=9222 --user-data-dir=./profiles/twitter
+```
 
 ```yaml
 profiles:
   - name: "twitter"
     mode: "browser"
-    browser_host: "192.168.2.119"  # 远程 IP
+    browser_host: "192.168.2.119"
     port: 9222
     browser_type: "msedge"
 ```
 
-远程浏览器启动：
-```bash
-# Windows 上
-msedge.exe --remote-debugging-port=9222 --user-data-dir=./profiles/twitter
+同一 profile 同时只服务一个 session（CDP 单连接），占用中再 run → 409。
+
+## 项目根目录
+
 ```
-
-## 去重策略
-
-每个任务可配置去重策略：
-
-```yaml
-tasks:
-  - name: "my_task"
-    dedup:
-      enabled: true
-      strategy: "url"  # none | id | url | content | both
-      url_normalize: true
-      ttl_days: 7
+main.py                  # 入口：setup_logging + src.cli.main
+config.yaml
+docs/                    # api-design.md（API 设计稿）+ 各平台 actor 指南
+designs/                 # info-spider-web-ui/（Web UI 原型，python3 serve.py 预览）
+data/spider.db           # SQLite（resources/analytics_history/comments/hashtags/action_runs）
+logs/                    # 日志（7 天轮转）
 ```
-
-- `id`: 使用资源 ID (tweet_id, post_id)
-- `url`: 使用规范化 URL
-- `content`: 使用内容哈希
-- `both`: ID 或 URL 任一匹配即去重

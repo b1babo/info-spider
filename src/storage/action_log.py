@@ -1,0 +1,69 @@
+"""action_runs 表：每次 action 执行的记录（原 task_runs 概念，跟着 session 走）"""
+import json
+import logging
+from typing import Dict, Any, Optional
+
+from src.storage.database import Database
+
+logger = logging.getLogger(__name__)
+
+
+class ActionLog:
+    def __init__(self, db: Database):
+        self.db = db
+
+    def _record_sync(self, session_id, actor, action, params, started_at, duration_ms,
+                     status, error, storage_stats):
+        stats = storage_stats or {}
+        with self.db.lock:
+            cur = self.db.conn.cursor()
+            cur.execute(
+                "INSERT INTO action_runs (session_id, actor, action, params_json, started_at, "
+                "duration_ms, total, added, skipped, status, error) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                (session_id, actor, action, json.dumps(params or {}, ensure_ascii=False),
+                 started_at, duration_ms,
+                 stats.get("total"), stats.get("added"), stats.get("skipped"),
+                 status, error)
+            )
+            self.db.conn.commit()
+            cur.close()
+
+    async def record(self, session_id: str, actor: str, action: str, params: Dict[str, Any],
+                     started_at: str, duration_ms: int, status: str = "success",
+                     error: Optional[str] = None, storage_stats: Optional[Dict] = None):
+        import asyncio
+        await asyncio.to_thread(
+            self._record_sync, session_id, actor, action, params, started_at,
+            duration_ms, status, error, storage_stats
+        )
+
+    def _query_sync(self, session_id, actor, action, limit, offset):
+        where, args = [], []
+        if session_id:
+            where.append("session_id=?"); args.append(session_id)
+        if actor:
+            where.append("actor=?"); args.append(actor)
+        if action:
+            where.append("action=?"); args.append(action)
+        where_sql = ("WHERE " + " AND ".join(where)) if where else ""
+        with self.db.lock:
+            cur = self.db.conn.cursor()
+            rows = cur.execute(
+                f"SELECT * FROM action_runs {where_sql} ORDER BY id DESC LIMIT ? OFFSET ?",
+                (*args, limit, offset)
+            ).fetchall()
+            cur.close()
+        out = []
+        for r in rows:
+            d = dict(r)
+            d["params"] = json.loads(d.pop("params_json") or "{}")
+            out.append(d)
+        return {"items": out, "limit": limit, "offset": offset}
+
+    async def query(self, session_id: Optional[str] = None, actor: Optional[str] = None,
+                    action: Optional[str] = None, limit: int = 50, offset: int = 0):
+        import asyncio
+        return await asyncio.to_thread(
+            self._query_sync, session_id, actor, action, limit, offset
+        )
