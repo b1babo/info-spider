@@ -30,7 +30,19 @@ from src.config import load_config, load_env_file
 
 logger = logging.getLogger(__name__)
 
-PID_FILE = Path(__file__).resolve().parents[1] / ".actor_server.pid"
+def server_pid_file(port: int) -> Path:
+    """按端口区分 PID 文件，避免多实例（不同 config/端口）互相覆盖"""
+    return Path(__file__).resolve().parents[1] / f".actor_server.{port}.pid"
+
+
+def _resolve_server_addr(args):
+    """命令行标志 > .env > config.yaml，返回 (config, host, port)"""
+    config = load_config(args.config)
+    host = (args.server_host or os.environ.get("INFO_SPIDER_SERVER_HOST")
+            or config.server.host)
+    port = (args.server_port or
+            int(os.environ.get("INFO_SPIDER_SERVER_PORT") or config.server.port))
+    return config, host, int(port)
 
 # 前端开发服务器（web-ui/）：Vite dev server，/api 与 /health 代理到后端
 WEB_DIR = Path(__file__).resolve().parents[1] / "web-ui"
@@ -143,15 +155,12 @@ def handle_server(args):
         if check_server(url):
             logger.info(f"服务器已在运行: {url}")
             return
-        config = load_config(args.config)
-        host = (args.server_host or os.environ.get("INFO_SPIDER_SERVER_HOST")
-                or config.server.host)
-        port = (args.server_port or
-                int(os.environ.get("INFO_SPIDER_SERVER_PORT") or config.server.port))
+        config, host, port = _resolve_server_addr(args)
 
         if args.server_foreground:  # 前台阻塞（后台模式的内部实现路径）
-            logger.info(f"正在前台启动服务器 http://{host}:{port} （PID 文件: {PID_FILE}，Ctrl+C 停止）")
-            with open(PID_FILE, "w") as f:
+            pid_file = server_pid_file(port)
+            logger.info(f"正在前台启动服务器 http://{host}:{port} （PID 文件: {pid_file.name}，Ctrl+C 停止）")
+            with open(pid_file, "w") as f:
                 f.write(str(os.getpid()))
             try:
                 from src.server.app import run_server
@@ -159,8 +168,7 @@ def handle_server(args):
             except KeyboardInterrupt:
                 logger.info("\n服务器已停止")
             finally:
-                if os.path.exists(PID_FILE):
-                    os.remove(PID_FILE)
+                pid_file.unlink(missing_ok=True)
             return
 
         # 后台守护：起独立子进程（前台模式跑在子进程里），就绪探测后立即返回
@@ -194,10 +202,11 @@ def handle_server(args):
             logger.info(f"  - {s['session_id']}: {s['actor']} @ {s['profile']} ({s['status']})")
 
     elif args.server == "stop":
-        if not os.path.exists(PID_FILE):
-            die(f"服务器未运行（未找到 {PID_FILE}）")
-        with open(PID_FILE) as f:
-            pid = int(f.read().strip())
+        _, _, port = _resolve_server_addr(args)
+        pid_file = server_pid_file(port)
+        if not pid_file.exists():
+            die(f"服务器未运行（未找到 {pid_file.name}）")
+        pid = int(pid_file.read_text().split()[0])
         logger.info(f"正在停止服务器 (PID: {pid})...")
         try:
             if platform.system() == "Windows":
@@ -214,8 +223,7 @@ def handle_server(args):
         except (ProcessLookupError, subprocess.CalledProcessError):
             logger.info("服务器进程不存在")
         finally:
-            if os.path.exists(PID_FILE):
-                os.remove(PID_FILE)
+            pid_file.unlink(missing_ok=True)
 
 
 # ---------- 前端开发服务器（web-ui/）----------
@@ -343,7 +351,9 @@ def handle_discovery(args, url):
         result = api(url, "GET", "/profiles")["profiles"]
         print(f"\n=== 连接配置 ({len(result)}) ===")
         for p in result:
-            busy = f" · 占用中({p['busy_by']})" if p["busy"] else ""
+            cap = p.get("max_sessions", 1)
+            occupied = f"{p.get('busy_count', 0)}/{cap}"
+            busy = f" · 占用 {occupied}({', '.join(p.get('busy_sessions', []))})" if p.get("busy_count") else ""
             print(f"  • {p['name']}  [{p['mode']}]  {p['health']}{busy}")
             print(f"    {p['target']}")
         return True

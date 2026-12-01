@@ -10,7 +10,7 @@ from collections import deque
 from typing import Dict, List, Optional, TYPE_CHECKING
 
 from src.actors.registry import ActorRegistry
-from src.profiles.manager import ProfileManager
+from src.profiles.manager import ProfileManager, ProfileUnreachableError
 from src.sessions.session import Session
 
 if TYPE_CHECKING:
@@ -55,8 +55,17 @@ class SessionManager:
                 f"profile '{profile_name}' is {profile.mode}"
             )
 
+        # browser profile 预检：CDP 不通时快速失败（→ 503 且不占锁），
+        # 避免白建 session 后才在 connect 阶段吃到模糊错误；顺带刷新健康徽章
+        if profile.mode == "browser":
+            probe = await self.profiles.check(profile_name)
+            if probe["health"] != "online":
+                raise ProfileUnreachableError(
+                    profile_name,
+                    f"{probe.get('message', 'CDP 预检失败')} · 远程浏览器可能未启动")
+
         session_id = f"sess_{uuid.uuid4().hex[:8]}"
-        self.profiles.acquire(profile_name, session_id)  # ProfileBusyError → 409
+        self.profiles.acquire(profile_name, session_id)  # ProfileBusyError → 409（满载）
 
         session = Session(actor_name, profile, url, init_params or {}, self.storage)
         session.session_id = session_id
@@ -68,7 +77,7 @@ class SessionManager:
                 session.error = init_result.get("message", "init failed")
                 session.status = "error"
                 await session.close_connection()
-                self.profiles.release(profile_name)
+                self.profiles.release(profile_name, session_id)
                 raise RuntimeError(f"session init failed: {session.error}")
             session.actions_done.append("init")
             self._sessions[session_id] = session
@@ -77,7 +86,7 @@ class SessionManager:
         except Exception:
             if session_id not in self._sessions:
                 await session.close_connection()
-                self.profiles.release(profile_name)
+                self.profiles.release(profile_name, session_id)
                 if session.status in ("created", "running"):
                     session.status = "error"
             raise
@@ -139,7 +148,7 @@ class SessionManager:
                 logger.warning(f"[{session_id}] actor.cleanup failed: {e}")
 
         await session.close_connection()
-        self.profiles.release(session.profile.name)
+        self.profiles.release(session.profile.name, session_id)
         session.status = "closed"
         self._sessions.pop(session_id, None)
         self._closed.append(session_id)

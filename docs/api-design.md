@@ -25,7 +25,9 @@ GET /actors/{actor}
     → 单个能力详情
 
 GET /profiles
-    → [{ name, mode, target, health: "online"|"offline"|"unchecked", busy: bool }]
+    → [{ name, mode, target, health: "online"|"offline"|"unchecked",
+         checked_at: 最近探测时间（ISO，unchecked 时 null）, busy: bool, busy_by }]
+    # run 时对 browser profile 自动预检 CDP（不通 → 503，不占占用锁）
 
 GET /sessions
     → 当前活跃 session 列表
@@ -67,7 +69,7 @@ GET /actions-log?session=     # action 执行历史（原 task_runs → action_r
 1. **create / status / close 从公开 API 消失**。`run` 就是 create（初始化参数随 run 传入），`GET /sessions/{sid}` 就是 status，`close` 端点就是 close。actor 内部仍实现 init/cleanup，但对外只暴露业务 action。以 twitter_user_actor 为例，对外只剩：
    `fetch_tweets` / `scroll_and_extract` / `fetch_articles` / `intercept_response`
 2. **模式匹配校验**：browser actor 只能配 browser profile，api actor 只能配 api profile，不匹配 → `400`。
-3. **profile 占用**：同一浏览器 profile 同时只服务一个 session（CDP 单连接），占用中再 run → `409` + 提示谁在占用。
+3. **profile 并发上限**：同一 profile 默认最多 3 个并发 session（tab 相互隔离、登录态/代理共享；`max_sessions` 每 profile 可覆盖，设 1 = 互斥）。满载再 run → `409` + 提示占用者列表。
 4. **错误语义**：
    - 未知 actor / action → `404`
    - session 不存在 → `404`；已 close → `410 Gone`

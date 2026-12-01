@@ -41,7 +41,11 @@ export interface ProfileInfo {
   mode: string;
   target: string;
   health: string; // online | offline | unchecked
-  busy: boolean;
+  checked_at?: string | null; // 最近一次探测时间（ISO UTC；unchecked 时为 null）
+  busy: boolean; // 并发名额已满
+  busy_count?: number; // 当前占用数
+  max_sessions?: number; // 并发上限（默认 3）
+  busy_sessions?: string[]; // 占用中的 session_id 列表
   busy_by?: string | null;
 }
 

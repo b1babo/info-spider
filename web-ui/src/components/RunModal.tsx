@@ -51,17 +51,21 @@ export function RunModal({ actor, profiles, onClose, onRun }: {
           <div>
             <div className="pick-label" style={{ marginBottom: 8 }}>连接 profile</div>
             <div className="pick-list">
-              {compat.map(p => (
-                <button key={p.name} className={"pick-item" + (profile === p.name ? " on" : "")} disabled={p.busy}
+              {compat.map(p => {
+                const free = (p.max_sessions ?? 3) - (p.busy_count ?? 0);
+                return (
+                <button key={p.name} className={"pick-item" + (profile === p.name ? " on" : "")} disabled={free <= 0}
                   onClick={() => setProfile(p.name)}>
                   <span className="pick-name">{p.name}</span>
                   <span className="pick-desc">{p.target}</span>
                   <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
                     <ModeBadge mode={p.mode} />
-                    {p.busy && <span className="badge run">占用中</span>}
+                    {free <= 0 ? <span className="badge run">满载</span>
+                      : <span className="badge ghost">空闲 {free}/{p.max_sessions ?? 3}</span>}
                   </span>
                 </button>
-              ))}
+                );
+              })}
               {compat.length === 0 && (
                 <div className="pick-desc">没有 mode 兼容的 profile · 先在 config.yaml 添加</div>
               )}

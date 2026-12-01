@@ -95,7 +95,7 @@ GET  /api/actions-log
 ## 开发命令
 
 ```bash
-# 服务器（默认 http://127.0.0.1:7666，PID 文件 .actor_server.pid，日志 logs/server.log）
+# 服务器（默认 http://127.0.0.1:7666，PID 文件 .actor_server.{port}.pid，日志 logs/server.log）
 python main.py --server start              # 后台守护启动，就绪探测后立即返回
 python main.py --server start --server-foreground   # 前台阻塞（Ctrl+C 停止）
 python main.py --server status
@@ -195,6 +195,7 @@ profiles:
     browser_host: "192.168.2.119"      # 远程浏览器 IP
     port: 9222
     browser_type: "msedge"
+    max_sessions: 1                    # 可选：同 profile 并发上限（默认 3；1 = 互斥）
 
   - name: "product_hunt"
     mode: "api"
@@ -243,7 +244,8 @@ profiles:
     browser_type: "msedge"
 ```
 
-同一 profile 同时只服务一个 session（CDP 单连接），占用中再 run → 409。
+同一 profile 默认最多 3 个并发 session（每个 session 独立 CDP 连接 + 独立 tab，登录态共享；profile 可用 `max_sessions` 覆盖，设 1 = 互斥），满载再 run → 409。
+run 时对 browser profile 自动预检 CDP `/json/version`（不通 → 503 且不占名额）；手动探测与预检都记录 `checked_at` 时间戳（UI 显示"几分钟前检测"，内存态不持久化，重启回到未检测）。
 
 ## 项目根目录
 

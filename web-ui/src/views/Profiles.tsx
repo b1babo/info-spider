@@ -4,6 +4,7 @@ import { api } from "../api/client";
 import { useApi, usePoll } from "../hooks/useApi";
 import { Badge, ModeBadge, Loading, ErrorState, Empty, copyText } from "../components/ui";
 import { useToast } from "../components/Toast";
+import { relTime } from "../lib/format";
 import { IconPlug, IconRefresh } from "../components/icons";
 
 function healthBadge(h: string) {
@@ -42,7 +43,7 @@ export function Profiles() {
       <div className="topbar">
         <div>
           <div className="topbar-title">连接</div>
-          <div className="topbar-sub">{profiles.length} 个 profile（config.yaml）· {online} 在线 · {busy} 占用中 · 同一 profile 同时只服务一个会话</div>
+          <div className="topbar-sub">{profiles.length} 个 profile（config.yaml）· {online} 在线 · 并发上限默认 3/profile（max_sessions 可调）· {busy} 已满载</div>
         </div>
       </div>
 
@@ -55,13 +56,26 @@ export function Profiles() {
                 <div>
                   <div className="card-title mono" style={{ display: "flex", alignItems: "center", gap: 8 }}>
                     {p.name}
-                    {p.busy && <Badge tone="run" pulse title={p.busy_by ?? undefined}>占用中{p.busy_by ? ` · ${p.busy_by}` : ""}</Badge>}
+                    {p.busy ? (
+                      <Badge tone="run" pulse title={(p.busy_sessions ?? []).join(", ")}>
+                        占用中 · {p.busy_count ?? 0}/{p.max_sessions ?? 3}
+                      </Badge>
+                    ) : (p.busy_count ?? 0) > 0 && (
+                      <Badge tone="ghost" title={(p.busy_sessions ?? []).join(", ")}>
+                        占用 {p.busy_count}/{p.max_sessions ?? 3}
+                      </Badge>
+                    )}
                   </div>
                   <div className="card-hint mono">{p.target}</div>
                 </div>
                 <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                   <ModeBadge mode={p.mode} />
                   {healthBadge(p.health)}
+                  {p.checked_at && p.health !== "unchecked" && (
+                    <span className="card-hint" title={`检测时间 ${p.checked_at}`}>
+                      {relTime(p.checked_at)}检测
+                    </span>
+                  )}
                 </div>
               </div>
               <div style={{ padding: "0 20px 16px" }}>

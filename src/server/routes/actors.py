@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends
 
 from src.server.deps import get_sessions, get_profiles
 from src.sessions.manager import SessionManager
-from src.profiles.manager import ProfileManager
+from src.profiles.manager import ProfileManager, ProfileBusyError, ProfileUnreachableError
 from src.actors.registry import ActorRegistry
 from src.server import errors
 from src.server.schemas import RunRequest, SessionOut, ActorsResponse
@@ -17,11 +17,13 @@ def _translate_run_error(e: Exception) -> Exception:
     """SessionManager 抛出的底层异常 → AppError"""
     if isinstance(e, errors.AppError):
         return e
+    if isinstance(e, ProfileBusyError):
+        return errors.ProfileBusy(str(e))
+    if isinstance(e, ProfileUnreachableError):
+        return errors.UpstreamUnavailable(str(e))
     msg = str(e)
     if msg.startswith("Actor not found"):
         return errors.ActorNotFound(msg)
-    if "is busy" in msg:
-        return errors.ProfileBusy(msg)
     if "mode mismatch" in msg:
         return errors.ModeMismatch(msg)
     if "profile is required" in msg:
@@ -49,7 +51,8 @@ async def get_actor(actor_name: str):
 @router.post("/actors/{actor_name}/run", response_model=SessionOut,
              status_code=201,
              responses={409: {"description": "Profile 被占用"},
-                        400: {"description": "模式不匹配 / 参数错误"}})
+                        400: {"description": "模式不匹配 / 参数错误"},
+                        503: {"description": "browser profile CDP 预检失败"}})
 async def run_actor(actor_name: str, body: RunRequest,
                     sessions: SessionManager = Depends(get_sessions),
                     profiles: ProfileManager = Depends(get_profiles)):

@@ -127,6 +127,10 @@ class Profile(BaseModel):
 
     params: Dict[str, Any] = Field(default_factory=dict, description="额外的扩展配置参数，如 API 密钥等")
 
+    # 并发控制
+    max_sessions: Optional[int] = Field(
+        None, description="同 profile 并发 session 上限（默认 3；设 1 恢复互斥占用）")
+
     @model_validator(mode='after')
     def check_mode_requirements(self):
         if self.mode == 'browser':
