@@ -99,9 +99,14 @@ def create_app(config: AppConfig) -> FastAPI:
     return app
 
 
-def run_server(config: AppConfig):
-    """阻塞式启动（CLI --server start 调用；PID 文件由 CLI 写/删）"""
+def run_server(config: AppConfig, host: str | None = None, port: int | None = None):
+    """阻塞式启动（CLI --server start 调用；PID 文件由 CLI 写/删）
+
+    host/port 未传时用 config.server（CLI 已按 标志 > .env > config.yaml 解析好传入）。
+    """
     import uvicorn
     app = create_app(config)
-    logger.info(f"Starting Info-Spider server on http://{config.server.host}:{config.server.port}")
-    uvicorn.run(app, host=config.server.host, port=config.server.port, log_level="info")
+    host = host or config.server.host
+    port = port or config.server.port
+    logger.info(f"Starting Info-Spider server on http://{host}:{port}")
+    uvicorn.run(app, host=host, port=port, log_level="info")

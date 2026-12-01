@@ -95,10 +95,17 @@ GET  /api/actions-log
 ## 开发命令
 
 ```bash
-# 服务器（默认 http://127.0.0.1:7666，PID 文件 .actor_server.pid）
-python main.py --server start
+# 服务器（默认 http://127.0.0.1:7666，PID 文件 .actor_server.pid，日志 logs/server.log）
+python main.py --server start              # 后台守护启动，就绪探测后立即返回
+python main.py --server start --server-foreground   # 前台阻塞（Ctrl+C 停止）
 python main.py --server status
 python main.py --server stop
+
+# 前端开发服务器（web-ui/，Vite，默认 5173，/api 与 /health 代理到 7666；PID 文件 .web_ui.pid，日志 logs/web_ui.log）
+python main.py --web start          # 首次需先 cd web-ui && npm install
+python main.py --web status
+python main.py --web stop
+python main.py --web start --web-port 5180
 
 # 发现
 python main.py --actors                  # 能力清单（含各 actor 的 action 与参数 schema）
@@ -200,6 +207,21 @@ profiles:
 ```
 
 `tasks:` / `actors:` 段已删除 —— actor 目录自动发现，任务概念不存在。
+
+## .env（服务器与前端开发服务器的 host/port）
+
+仓库根目录的 `.env`（参考 `.env.example`，已 gitignore）统一配置前后端地址，改配置不用动代码：
+
+```bash
+INFO_SPIDER_SERVER_HOST=127.0.0.1     # 后端绑定地址（覆盖 config.yaml server.host）
+INFO_SPIDER_SERVER_PORT=7666          # 后端端口
+INFO_SPIDER_WEBUI_HOST=127.0.0.1      # Vite dev server 绑定地址
+INFO_SPIDER_WEBUI_PORT=5173           # Vite dev server 端口
+```
+
+- 读取方：后端 CLI/uvicorn（`src/config.py load_env_file`，CLI 入口调用）、`web-ui/vite.config.ts`（loadEnv 读仓库根 .env，手动 `npm run dev` 也生效）
+- 优先级：命令行标志（`--server-host/--web-port`）> `.env` > config.yaml > 内置默认
+- 生产站点（`npm run build` 后 FastAPI 托管 dist）只受 SERVER_HOST/PORT 影响
 
 ## 去重与增长历史
 

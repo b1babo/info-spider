@@ -1,7 +1,8 @@
 """
 CLI —— 纯 HTTP 客户端（服务器模式）。
 
-python main.py --server start | stop | status
+python main.py --server start | stop | status      # start 后台守护，立即返回（--server-foreground 前台）
+python main.py --web start | stop | status        # 前端开发服务器（web-ui，Vite）
 python main.py --actors | --actor NAME | --profiles | --check-profile NAME | --sessions
 python main.py --run ACTOR [--profile P] [--url U] [--params '{}']      → session_id
 python main.py --session SID --action NAME [--action-params '{}']
@@ -15,18 +16,31 @@ import json
 import logging
 import os
 import platform
+import shutil
 import signal
+import socket
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 import httpx
 
-from src.config import load_config
+from src.config import load_config, load_env_file
 
 logger = logging.getLogger(__name__)
 
-PID_FILE = ".actor_server.pid"
+PID_FILE = Path(__file__).resolve().parents[1] / ".actor_server.pid"
+
+# 前端开发服务器（web-ui/）：Vite dev server，/api 与 /health 代理到后端
+WEB_DIR = Path(__file__).resolve().parents[1] / "web-ui"
+WEB_PID_FILE = WEB_DIR.parent / ".web_ui.pid"
+WEB_LOG = WEB_DIR.parent / "logs" / "web_ui.log"
+
+
+def _webui_port_default() -> int:
+    """--web-port 默认值：.env 的 INFO_SPIDER_WEBUI_PORT > 5173（load_env_file 之后调用）"""
+    return int(os.environ.get("INFO_SPIDER_WEBUI_PORT") or 5173)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -36,9 +50,15 @@ def build_parser() -> argparse.ArgumentParser:
 
     # 服务器
     parser.add_argument("--server", choices=["start", "stop", "status"],
-                        help="服务器操作: start/stop/status")
+                        help="服务器操作: start/stop/status（start 为后台启动，立即返回）")
+    parser.add_argument("--server-foreground", action="store_true",
+                        help="配合 --server start：前台阻塞运行（默认后台守护）")
     parser.add_argument("--server-host", type=str, default=None)
     parser.add_argument("--server-port", type=int, default=None)
+    parser.add_argument("--web", choices=["start", "stop", "status"],
+                        help="前端开发服务器（web-ui/，Vite dev server）")
+    parser.add_argument("--web-port", type=int, default=None,
+                        help="前端端口（默认取 .env 的 INFO_SPIDER_WEBUI_PORT，再默认 5173）")
 
     # 发现
     parser.add_argument("--actors", action="store_true", help="列出所有能力")
@@ -75,8 +95,9 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def server_url(args) -> str:
-    host = args.server_host or "127.0.0.1"
-    port = args.server_port or 7666
+    """优先级：--server-host/port 标志 > .env（INFO_SPIDER_SERVER_*）> 默认"""
+    host = args.server_host or os.environ.get("INFO_SPIDER_SERVER_HOST") or "127.0.0.1"
+    port = args.server_port or int(os.environ.get("INFO_SPIDER_SERVER_PORT") or 7666)
     return f"http://{host}:{port}"
 
 
@@ -123,19 +144,44 @@ def handle_server(args):
             logger.info(f"服务器已在运行: {url}")
             return
         config = load_config(args.config)
-        host = args.server_host or config.server.host
-        port = args.server_port or config.server.port
-        logger.info(f"正在启动服务器 http://{host}:{port} （PID 文件: {PID_FILE}）")
-        with open(PID_FILE, "w") as f:
-            f.write(str(os.getpid()))
-        try:
-            from src.server.app import run_server
-            run_server(config)
-        except KeyboardInterrupt:
-            logger.info("\n服务器已停止")
-        finally:
-            if os.path.exists(PID_FILE):
-                os.remove(PID_FILE)
+        host = (args.server_host or os.environ.get("INFO_SPIDER_SERVER_HOST")
+                or config.server.host)
+        port = (args.server_port or
+                int(os.environ.get("INFO_SPIDER_SERVER_PORT") or config.server.port))
+
+        if args.server_foreground:  # 前台阻塞（后台模式的内部实现路径）
+            logger.info(f"正在前台启动服务器 http://{host}:{port} （PID 文件: {PID_FILE}，Ctrl+C 停止）")
+            with open(PID_FILE, "w") as f:
+                f.write(str(os.getpid()))
+            try:
+                from src.server.app import run_server
+                run_server(config, host=host, port=port)
+            except KeyboardInterrupt:
+                logger.info("\n服务器已停止")
+            finally:
+                if os.path.exists(PID_FILE):
+                    os.remove(PID_FILE)
+            return
+
+        # 后台守护：起独立子进程（前台模式跑在子进程里），就绪探测后立即返回
+        root = Path(__file__).resolve().parents[1]
+        log = root / "logs" / "server.log"
+        log.parent.mkdir(exist_ok=True)
+        cmd = [sys.executable, "main.py", "--server", "start", "--server-foreground",
+               "--config", args.config, "--server-host", str(host),
+               "--server-port", str(port)]
+        with open(log, "ab") as log_f:
+            proc = subprocess.Popen(
+                cmd, cwd=root, stdout=log_f, stderr=subprocess.STDOUT,
+                start_new_session=(os.name != "nt"),
+            )
+        logger.info(f"正在后台启动服务器 http://{host}:{port} （PID {proc.pid}，日志 {log.name}）")
+        for _ in range(40):
+            if check_server(url):
+                logger.info(f"✓ 服务器已就绪: {url}")
+                return
+            time.sleep(0.5)
+        logger.info(f"（端口尚未就绪，稍后用 --server status 查看；详情见 {log.name}）")
 
     elif args.server == "status":
         if not check_server(url):
@@ -170,6 +216,104 @@ def handle_server(args):
         finally:
             if os.path.exists(PID_FILE):
                 os.remove(PID_FILE)
+
+
+# ---------- 前端开发服务器（web-ui/）----------
+
+def _proc_alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+        return True
+    except (ProcessLookupError, PermissionError):
+        return False
+
+
+def _port_open(port: int, timeout: float = 0.5) -> bool:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.settimeout(timeout)
+        return s.connect_ex(("127.0.0.1", port)) == 0
+
+
+def handle_web(args):
+    port = args.web_port or _webui_port_default()
+
+    if args.web == "start":
+        if WEB_PID_FILE.exists():
+            try:
+                pid = int(WEB_PID_FILE.read_text().split()[0])
+                if _proc_alive(pid):
+                    logger.info(f"前端开发服务器已在运行（PID {pid}）: http://127.0.0.1:{port}")
+                    return
+            except (ValueError, IndexError):
+                pass
+            WEB_PID_FILE.unlink(missing_ok=True)  # PID 文件残留但进程已死
+        if _port_open(port):
+            logger.info(f"端口 {port} 已被占用（可能已在跑前端；或用 --web-port 换端口）")
+            return
+        if not (WEB_DIR / "package.json").exists():
+            die(f"未找到前端目录: {WEB_DIR}")
+        if not (WEB_DIR / "node_modules").exists():
+            die("前端依赖未安装：先执行 cd web-ui && npm install")
+        npm = shutil.which("npm")
+        if not npm:
+            die("未找到 npm —— 需要 Node.js 环境")
+        cmd = [npm, "run", "dev", "--", "--port", str(port), "--strictPort"]
+        WEB_LOG.parent.mkdir(exist_ok=True)
+        with open(WEB_LOG, "ab") as log_f:
+            proc = subprocess.Popen(
+                cmd, cwd=WEB_DIR, stdout=log_f, stderr=subprocess.STDOUT,
+                start_new_session=(os.name != "nt"),  # POSIX 下独立进程组，便于整组停止
+            )
+        WEB_PID_FILE.write_text(f"{proc.pid}\n")
+        logger.info(f"正在启动前端开发服务器 http://127.0.0.1:{port} （PID {proc.pid}，日志 {WEB_LOG.name}）")
+        for _ in range(30):
+            if _port_open(port):
+                backend_port = os.environ.get("INFO_SPIDER_SERVER_PORT") or 7666
+                logger.info(f"✓ 前端已就绪: http://127.0.0.1:{port} （/api 代理到后端 {backend_port}）")
+                if not check_server(server_url(args)):
+                    logger.info("  ⚠ 后端未运行 —— 数据接口不可用，先执行 python main.py --server start")
+                return
+            time.sleep(0.5)
+        logger.info("（端口尚未就绪，稍后可用 --web status 查看；详情见 logs/web_ui.log）")
+
+    elif args.web == "status":
+        pid = None
+        if WEB_PID_FILE.exists():
+            try:
+                pid = int(WEB_PID_FILE.read_text().split()[0])
+            except (ValueError, IndexError):
+                pass
+        if pid and _proc_alive(pid):
+            state = "就绪" if _port_open(port) else "启动中"
+            logger.info(f"✓ 前端运行中（PID {pid}，{state}）: http://127.0.0.1:{port}")
+        elif _port_open(port):
+            logger.info(f"端口 {port} 有服务，但无 PID 文件（可能是手动 npm run dev 起的）")
+        else:
+            logger.info(f"✗ 前端未运行（目录 {WEB_DIR}）")
+
+    elif args.web == "stop":
+        if not WEB_PID_FILE.exists():
+            die(f"前端未运行（未找到 {WEB_PID_FILE.name}）")
+        try:
+            pid = int(WEB_PID_FILE.read_text().split()[0])
+        except (ValueError, IndexError):
+            WEB_PID_FILE.unlink(missing_ok=True)
+            die("PID 文件损坏，已删除")
+        logger.info(f"正在停止前端开发服务器 (PID: {pid})...")
+        try:
+            if os.name == "nt":
+                subprocess.run(["taskkill", "/F", "/T", "/PID", str(pid)], check=True)
+            else:
+                os.killpg(os.getpgid(pid), signal.SIGTERM)  # npm → vite 整个进程组
+            for _ in range(10):
+                if not _proc_alive(pid):
+                    break
+                time.sleep(0.5)
+            logger.info("前端已停止")
+        except (ProcessLookupError, subprocess.CalledProcessError):
+            logger.info("前端进程不存在")
+        finally:
+            WEB_PID_FILE.unlink(missing_ok=True)
 
 
 # ---------- 发现 ----------
@@ -282,10 +426,16 @@ def main():
     logging_setup.setup_logging()
 
     args = build_parser().parse_args()
+
+    load_env_file()  # .env → os.environ（不覆盖已有环境变量）
     url = server_url(args)
 
     if args.server:
         handle_server(args)
+        return
+
+    if args.web:
+        handle_web(args)
         return
 
     # 其余命令都是 HTTP 客户端：先确认服务器在线
@@ -301,6 +451,7 @@ def main():
 
     logger.info("使用说明:")
     logger.info("  启动服务器: python main.py --server start")
+    logger.info("  启动前端:   python main.py --web start")
     logger.info("  查看能力:   python main.py --actors")
     logger.info("  新建会话:   python main.py --run twitter_user_actor --profile twitter --url https://x.com/elonmusk")
     logger.info("  调 action:  python main.py --session sess_xxx --action scroll_and_extract --action-params '{}'")
