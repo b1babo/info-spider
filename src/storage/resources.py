@@ -255,6 +255,10 @@ class ResourceStorage:
         import asyncio
         return await asyncio.to_thread(self._detail_sync, pk)
 
+    async def daily(self, days: int = 30) -> Dict[str, Any]:
+        import asyncio
+        return await asyncio.to_thread(self.daily_sync, days)
+
     def _detail_sync(self, pk: int) -> Optional[Dict[str, Any]]:
         with self.db.lock:
             cur = self.db.conn.cursor()
@@ -278,6 +282,21 @@ class ResourceStorage:
         detail["history"] = [dict(h) for h in history]
         detail["comments"] = [dict(c) for c in comments]
         return detail
+
+    def daily_sync(self, days: int = 30) -> Dict[str, Any]:
+        """近 N 天按平台分组的每日入库量：{date: {platform: count}}（给 Web UI 趋势图）"""
+        with self.db.lock:
+            cur = self.db.conn.cursor()
+            rows = cur.execute(
+                "SELECT date(first_seen_at) d, platform, COUNT(*) c FROM resources "
+                "WHERE first_seen_at >= date('now', ?) GROUP BY d, platform",
+                (f"-{days - 1} days",),
+            ).fetchall()
+            cur.close()
+        daily: Dict[str, Dict[str, int]] = {}
+        for r in rows:
+            daily.setdefault(r["d"], {})[r["platform"]] = r["c"]
+        return {"days": days, "daily": daily}
 
     def stats_sync(self) -> Dict[str, Any]:
         with self.db.lock:

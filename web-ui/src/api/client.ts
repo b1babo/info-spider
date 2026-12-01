@@ -1,0 +1,81 @@
+// 轻量 fetch 客户端：统一 /api 前缀、错误语义（非 2xx 的 detail 抛 ApiError）
+import type {
+  ActionRun, ActorInfo, Paged, ProfileInfo, ResourceDetail, ResourceSummary,
+  RunRequest, SessionInfo, Stats, DailySeries,
+} from "./types";
+
+export class ApiError extends Error {
+  status: number;
+  constructor(status: number, detail: string) {
+    super(detail);
+    this.status = status;
+  }
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  let resp: Response;
+  try {
+    resp = await fetch(path, {
+      headers: init?.body ? { "Content-Type": "application/json" } : undefined,
+      ...init,
+    });
+  } catch (e) {
+    throw new ApiError(0, `无法连接服务器：${(e as Error).message}`);
+  }
+  if (!resp.ok) {
+    let detail = resp.statusText;
+    try {
+      const body = await resp.json();
+      detail = typeof body?.detail === "string" ? body.detail : JSON.stringify(body);
+    } catch { /* 非 JSON 响应体，用 statusText */ }
+    throw new ApiError(resp.status, detail);
+  }
+  return (await resp.json()) as T;
+}
+
+function qs(params: Record<string, string | number | undefined>): string {
+  const u = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) {
+    if (v !== undefined && v !== "") u.set(k, String(v));
+  }
+  const s = u.toString();
+  return s ? `?${s}` : "";
+}
+
+export const api = {
+  health: () => request<{ status: string }>("/health"),
+
+  // ---- actors ----
+  actors: () => request<{ actors: ActorInfo[] }>("/api/actors"),
+  actor: (name: string) => request<ActorInfo>(`/api/actors/${name}`),
+  run: (actor: string, body: RunRequest) =>
+    request<SessionInfo>(`/api/actors/${actor}/run`, { method: "POST", body: JSON.stringify(body) }),
+
+  // ---- sessions ----
+  sessions: () => request<{ sessions: SessionInfo[] }>("/api/sessions"),
+  session: (sid: string) => request<SessionInfo>(`/api/sessions/${sid}`),
+  invoke: (sid: string, action: string, params: Record<string, unknown>) =>
+    request<Record<string, unknown>>(`/api/sessions/${sid}/actions/${action}`, {
+      method: "POST", body: JSON.stringify({ params }),
+    }),
+  closeSession: (sid: string) =>
+    request<Record<string, unknown>>(`/api/sessions/${sid}/close`, { method: "POST" }),
+
+  // ---- profiles ----
+  profiles: () => request<{ profiles: ProfileInfo[] }>("/api/profiles"),
+  checkProfile: (name: string) =>
+    request<Record<string, unknown>>(`/api/profiles/${name}/check`, { method: "POST" }),
+
+  // ---- data ----
+  resources: (params: {
+    platform?: string; actor?: string; resource_type?: string; q?: string;
+    sort?: string; limit?: number; offset?: number;
+  }) => request<Paged<ResourceSummary>>(`/api/resources${qs(params)}`),
+  resource: (pk: number | string) => request<ResourceDetail>(`/api/resources/${pk}`),
+  stats: () => request<Stats>("/api/stats"),
+  statsDaily: (days = 30) => request<DailySeries>(`/api/stats/daily${qs({ days })}`),
+  actionsLog: (params: {
+    session_id?: string; actor?: string; action?: string;
+    limit?: number; offset?: number;
+  }) => request<Paged<ActionRun>>(`/api/actions-log${qs(params)}`),
+};

@@ -41,6 +41,15 @@ async def stats(storage: Storage = Depends(get_storage)):
     return await asyncio.to_thread(storage.resources.stats_sync)
 
 
+@router.get("/stats/daily")
+async def stats_daily(
+    days: int = Query(30, ge=7, le=90),
+    storage: Storage = Depends(get_storage),
+):
+    """近 N 天每日入库量（按平台分组），给总览趋势图"""
+    return await storage.resources.daily(days=days)
+
+
 @router.get("/actions-log")
 async def actions_log(
     session_id: Optional[str] = None,

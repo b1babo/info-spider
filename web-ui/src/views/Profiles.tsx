@@ -1,0 +1,93 @@
+// 连接（profiles）：卡片展示健康状态/占用 + 探测 + 兼容能力
+import { useState } from "react";
+import { api } from "../api/client";
+import { useApi } from "../hooks/useApi";
+import { Badge, ModeBadge, Loading, ErrorState, Empty, copyText } from "../components/ui";
+import { useToast } from "../components/Toast";
+import { IconPlug, IconRefresh } from "../components/icons";
+
+function healthBadge(h: string) {
+  if (h === "online") return <Badge tone="on">在线</Badge>;
+  if (h === "offline") return <Badge tone="off">离线</Badge>;
+  return <Badge tone="ghost">未检测</Badge>;
+}
+
+export function Profiles() {
+  const { showToast } = useToast();
+  const page = useApi(() => api.profiles(), []);
+  const actors = useApi(() => api.actors(), []);
+  const [checking, setChecking] = useState<string | null>(null);
+
+  if (page.error) return <div className="view-wrap fade-in" data-screen-label="连接"><div className="card"><ErrorState error={page.error} onRetry={page.reload} /></div></div>;
+  if (!page.data) return <div className="view-wrap fade-in" data-screen-label="连接"><Loading /></div>;
+
+  const profiles = page.data.profiles;
+  const online = profiles.filter(p => p.health === "online").length;
+  const busy = profiles.filter(p => p.busy).length;
+
+  const check = async (name: string) => {
+    setChecking(name);
+    try {
+      const res = await api.checkProfile(name) as { health?: string };
+      showToast(`${name} 探测完成 · ${res.health ?? "?"}`);
+      await page.reload();
+    } catch (e) {
+      showToast(String(e));
+    }
+    setChecking(null);
+  };
+
+  return (
+    <div className="view-wrap fade-in" data-screen-label="连接">
+      <div className="topbar">
+        <div>
+          <div className="topbar-title">连接</div>
+          <div className="topbar-sub">{profiles.length} 个 profile（config.yaml）· {online} 在线 · {busy} 占用中 · 同一 profile 同时只服务一个会话</div>
+        </div>
+      </div>
+
+      <div className="profile-grid">
+        {profiles.map(p => {
+          const compat = (actors.data?.actors ?? []).filter(a => a.mode === p.mode);
+          return (
+            <div className="card profile-card" key={p.name}>
+              <div className="card-head">
+                <div>
+                  <div className="card-title mono" style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                    {p.name}
+                    {p.busy && <Badge tone="run" pulse title={p.busy_by ?? undefined}>占用中{p.busy_by ? ` · ${p.busy_by}` : ""}</Badge>}
+                  </div>
+                  <div className="card-hint mono">{p.target}</div>
+                </div>
+                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  <ModeBadge mode={p.mode} />
+                  {healthBadge(p.health)}
+                </div>
+              </div>
+              <div style={{ padding: "0 20px 16px" }}>
+                <div className="health-line">
+                  <span className="card-hint">兼容能力</span>
+                  <span style={{ display: "flex", gap: 5, flexWrap: "wrap" }}>
+                    {compat.length > 0
+                      ? compat.map(a => <span className="tag mono" key={a.name} style={{ color: "var(--text-2)", background: "var(--surface-2)" }}>{a.name}</span>)
+                      : <span className="card-hint">无（模式不匹配的 actor 不可用此连接）</span>}
+                  </span>
+                </div>
+                <div className="conn-line" style={{ marginTop: 12, display: "flex", gap: 8 }}>
+                  <button className="btn" disabled={checking === p.name} onClick={() => check(p.name)}>
+                    <IconRefresh size={12} />{checking === p.name ? "探测中…" : "健康探测"}
+                  </button>
+                  <button className="btn ghost" onClick={() => copyText(p.name, showToast, "已复制 profile 名")}>复制名称</button>
+                </div>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {profiles.length === 0 && (
+        <div className="card"><Empty icon={<IconPlug size={26} />}>config.yaml 中没有 profile · 添加后重启服务器</Empty></div>
+      )}
+    </div>
+  );
+}

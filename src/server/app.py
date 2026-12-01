@@ -7,6 +7,8 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI
+from fastapi.staticfiles import StaticFiles
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from src.config import db_path
 from src.models import AppConfig
@@ -54,8 +56,8 @@ def create_app(config: AppConfig) -> FastAPI:
     async def health():
         return {"status": "ok", "server": "info-spider"}
 
-    @app.get("/")
-    async def root():
+    @app.get("/api")
+    async def api_map():
         return {
             "server": "Info-Spider",
             "version": "2.0.0",
@@ -73,9 +75,26 @@ def create_app(config: AppConfig) -> FastAPI:
                 "resources": "GET /api/resources?platform=&actor=&q=&sort=&limit=&offset=",
                 "resource_detail": "GET /api/resources/{pk}",
                 "stats": "GET /api/stats",
+                "stats_daily": "GET /api/stats/daily?days=30",
                 "actions_log": "GET /api/actions-log",
             },
         }
+
+    # ---- Web UI：web-ui/dist 存在时挂为站点根（SPA fallback：未命中路径回 index.html）----
+    ui_dist = Path(__file__).resolve().parents[2] / "web-ui" / "dist"
+    if ui_dist.is_dir():
+
+        class SPAStaticFiles(StaticFiles):
+            async def get_response(self, path: str, scope):
+                try:
+                    return await super().get_response(path, scope)
+                except StarletteHTTPException as e:
+                    if e.status_code == 404:  # 前端路由（/resources/31 等）→ index.html
+                        return await super().get_response("index.html", scope)
+                    raise
+
+        app.mount("/", SPAStaticFiles(directory=ui_dist, html=True), name="ui")
+        logger.info(f"Web UI mounted from {ui_dist}")
 
     return app
 

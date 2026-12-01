@@ -1,0 +1,142 @@
+// API DTO：与 src/server/schemas.py 及各路由返回结构一一对应
+export interface ActionParam {
+  name: string;
+  type: string;
+  required?: boolean;
+  default?: unknown;
+  description?: string;
+}
+
+/** action.params 的结构是 {"params": [...]}（沿用 BaseActor params_schema） */
+export interface ActionInfo {
+  name: string;
+  description: string;
+  params: { params: ActionParam[] };
+}
+
+export interface ActorInfo {
+  name: string;
+  class: string;
+  description: string;
+  mode: "browser" | "api";
+  actions: ActionInfo[];
+}
+
+export interface SessionInfo {
+  session_id: string;
+  actor: string;
+  profile: string;
+  mode: string;
+  url: string | null;
+  status: string;
+  created_at: number; // epoch 秒
+  uptime_seconds: number;
+  actions_done: string[];
+  current_url?: string | null;
+  error?: string | null;
+}
+
+export interface ProfileInfo {
+  name: string;
+  mode: string;
+  target: string;
+  health: string; // online | offline | unchecked
+  busy: boolean;
+  busy_by?: string | null;
+}
+
+export interface Analytics {
+  views: number;
+  likes: number;
+  replies: number;
+  shares: number;
+  bookmarks: number;
+  references: number;
+}
+
+export interface ResourceSummary {
+  pk: number;
+  id: string;
+  platform: string;
+  platform_name: string;
+  resource_type: string;
+  url: string | null;
+  content: string;
+  description: string | null;
+  author: { name: string; display_name: string | null; url: string | null };
+  hashtags: string[];
+  created: string | null;
+  first_seen_at: string;
+  last_seen_at: string;
+  capture_count: number;
+  analytics: Analytics;
+}
+
+export interface AnalyticsSnapshot {
+  captured_at: string;
+  session_id: string | null;
+  view_count: number;
+  like_count: number;
+  reply_count: number;
+  share_count: number;
+  bookmark_count: number;
+  referenced_count: number;
+}
+
+export interface CommentItem {
+  comment_id: string;
+  author_name: string | null;
+  content: string;
+  like_count: number;
+  created_time: string | null;
+}
+
+export interface ResourceDetail extends ResourceSummary {
+  raw: Record<string, unknown>;
+  history: AnalyticsSnapshot[];
+  comments: CommentItem[];
+}
+
+export interface Paged<T> {
+  total: number;
+  items: T[];
+  limit: number;
+  offset: number;
+}
+
+export interface Stats {
+  total: number;
+  by_platform: Record<string, number>;
+  by_actor: Record<string, number>;
+  this_week: number;
+  prev_week: number;
+  total_likes: number;
+  runs_recent: number;
+}
+
+/** GET /api/stats/daily → {days, daily: {"2026-11-30": {x: 3, ...}}} */
+export interface DailySeries {
+  days: number;
+  daily: Record<string, Record<string, number>>;
+}
+
+export interface ActionRun {
+  id: number;
+  session_id: string;
+  actor: string;
+  action: string;
+  started_at: string; // ISO UTC
+  duration_ms: number;
+  total: number;
+  added: number;
+  skipped: number;
+  status: string;
+  error: string | null;
+  params?: Record<string, unknown>;
+}
+
+export interface RunRequest {
+  profile?: string;
+  url?: string;
+  params?: Record<string, unknown>;
+}
