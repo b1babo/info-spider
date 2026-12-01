@@ -14,26 +14,33 @@
 
 ## 📖 简介
 
-Info-Spider 是一个基于 **Python** 和 **Playwright** 构建的模块化网页爬虫框架，用于从以下社交媒体平台提取数据：
+Info-Spider 是一个基于 **Python** 和 **Playwright** 构建的 C/S 架构数据采集系统。常驻服务器进程管理浏览器连接与 SQLite 存储，CLI / HTTP API 通过 **Actor × Session** 模型交互式执行操作：
 
-- 🐦 **Twitter/X** - 用户推文、热门话题、首页动态
+| 概念 | 是什么 |
+|---|---|
+| **Actor** | 内置能力包，注册一组 action（封装好的 Playwright 页面操作 / API 调用） |
+| **Profile** | 连接配置：远程浏览器 CDP 端口，或 API 密钥/代理 |
+| **Session** | actor 的一次运行实例 = actor + profile + 初始化参数 |
+
+内置 Actor 覆盖：
+
+- 🐦 **Twitter/X** - 用户推文、热门话题、随机阅读、推文详情、文章
 - 📱 **Reddit** - 社区帖子和评论
-- 🚀 **Product Hunt** - 每日产品和排名
+- 🚀 **Product Hunt** - 每日产品（GraphQL API）
 - 📈 **Google Trends** - 趋势分析数据
-- 🔍 **Google/Bing 搜索** - 搜索结果抓取
+- 🔍 **Google Suggest / 搜索 & Bing 搜索** - 搜索结果抓取
+
+**没有 task、没有任务模板、没有调度。** 使用流程：`run`（拿 session_id）→ 反复调 action → `close`。
 
 ## ✨ 特性
 
 - **AI 原生 CLI** - 为 AI 智能体（Claude、GPT 等）设计，可自主控制浏览器
-- **持久化浏览器会话** - 跨多次自动化任务保持登录状态
-- **模块化设计** - 每个平台独立封装，添加新平台只需创建新的处理器类
+- **持久化浏览器会话** - 跨多次调用保持登录状态
+- **模块化设计** - actor 放进 `src/actors/<平台>/` 即被自动发现
 - **C/S 架构** - 长运行的服务器保持浏览器连接活跃
 - **远程浏览器支持** - 连接到远程机器（Windows/Linux）上的浏览器
-- **REST API** - 通过 HTTP API 控制 Actor
-
-## 🤖 AI 原生设计
-
-Info-Spider 专为 **AI 控制的自动化工具** 而设计。一旦登录平台（Twitter、Reddit 等），AI 即可在无需重新认证的情况下自主持续操控浏览器。
+- **REST API** - 通过 HTTP API（`/api/...`）控制 Actor
+- **存储开箱即用** - 每次抓取直接 UPSERT 进 SQLite，带全局去重与增长历史
 
 ## 🚀 快速开始
 
@@ -53,195 +60,171 @@ playwright install
 
 ### 配置
 
-复制示例配置并编辑 `config.yaml`：
-
-```bash
-cp config.yaml.example config.yaml
-```
+编辑 `config.yaml`（参见 `config.yaml.example`）：`server` 段、`storage` 去重段、`profiles` 列表：
 
 ```yaml
+server:
+  host: "127.0.0.1"
+  port: 7666
+
+storage:
+  path: "data/spider.db"
+  dedup: { strategy: "both", url_normalize: true, ttl_days: 30 }   # none|id|url|both
+
 profiles:
   - name: "twitter"
     mode: "browser"
-    browser_host: "127.0.0.1"  # 或远程 IP
+    browser_host: "192.168.2.119"      # 远程浏览器 IP
     port: 9222
-    browser_type: "chromium"
+    browser_type: "msedge"
 
-tasks:
-  - name: "elonmusk_tweets"
-    url: "https://x.com/elonmusk"
-    actor: "twitter_user_actor"
-    use_profile: "twitter"
-    enable: true
-    actions:
-      - action: "create"
-        params:
-          url: "https://x.com/elonmusk"
-        enabled: true
-      - action: "scroll_and_extract"
-        params:
-          scroll_times: 20
-          max: 100
-          time_range: 24
-        enabled: true
+  - name: "product_hunt"
+    mode: "api"
+    params: { api_key: "..." }
 ```
 
 ### 使用
 
 ```bash
-# 启动服务器
+# 服务器
 python main.py --server start
-
-# 列出可用的任务模板
-python main.py --list-templates
-
-# 从模板创建任务实例
-python main.py --create-task elonmusk_tweets
-
-# 执行 Action（会运行所有配置的 actions）
-python main.py --task-id <task_id> --action create
-
-# 关闭任务并保存数据
-python main.py --close-task <task_id>
-
-# 停止服务器
+python main.py --server status
 python main.py --server stop
+
+# 发现
+python main.py --actors                  # 能力清单（含各 actor 的 action 与参数 schema）
+python main.py --actor twitter_user_actor
+python main.py --profiles
+python main.py --check-profile twitter   # CDP 探测 → online/offline
+
+# 会话生命周期
+python main.py --run twitter_user_actor --profile twitter --url https://x.com/elonmusk
+python main.py --session sess_xxx --action scroll_and_extract \
+  --action-params '{"scroll_times": 20, "max": 100}'
+python main.py --session sess_xxx --close
+
+# 数据
+python main.py --resources --platform x --query ai --sort likes --limit 20
+python main.py --resource 42             # 详情（含 analytics 增长历史）
+python main.py --stats
 ```
 
-### 远程浏览器设置
+同样的流程也可以走 HTTP：
 
-使用远程浏览器（例如在 Windows 上）：
+```
+POST /api/actors/{actor}/run        {profile, url, params} → 201 session_id
+POST /api/sessions/{sid}/actions/{action}   {params}      → 200 {status, ...}
+POST /api/sessions/{sid}/close                                # 释放 profile
+GET  /api/resources | /api/resources/{pk} | /api/stats | /api/actions-log
+```
 
-**Windows:**
+错误语义：未知 actor/action/session → 404；已关闭 session → 410；profile 缺失/模式不匹配 → 400；被占用 → 409；上游连不上 → 503。action 执行了但抓取失败 → **200 + `{"status": "error"}`**（业务错误不占 5xx）。
+
+### 远程浏览器
+
+**Windows：**
 ```bash
 msedge.exe --remote-debugging-port=9222 --user-data-dir=./profiles/twitter
 ```
 
-**Linux:**
+**Linux：**
 ```bash
 chromium --remote-debugging-port=9222 --user-data-dir=./profiles/twitter
 ```
 
-然后更新 `config.yaml`：
-```yaml
-profiles:
-  - name: "twitter"
-    mode: "browser"
-    browser_host: "192.168.1.100"  # 远程 IP
-    port: 9222
-    browser_type: "msedge"
-```
+同一 profile 同时只服务一个 session（CDP 单连接），占用中再 run → 409。
 
 ## 📁 项目结构
 
 ```
 info-spider/
-├── main.py                 # CLI 入口
-├── config.yaml             # 配置文件
-├── core/
-│   ├── models.py           # Pydantic 数据模型
-│   ├── base_actor.py       # Actor 基类
-│   ├── actor_server.py     # FastAPI 服务器
-│   ├── task_instance.py    # 任务实例管理
-│   ├── task_storage.py     # SQLite 存储
-│   ├── actor_registry.py   # Actor 注册表
-│   └── plugin_loader.py    # Actor 发现加载
-├── actors/                 # 平台 Actors
-│   ├── twitter_user.py
-│   ├── reddit_community_actor.py
-│   └── ...
-├── data/
-│   └── tasks/              # 任务专属数据目录
-├── logs/                   # 日志文件（7 天轮转）
-└── tests/                  # 测试文件
+├── main.py                 # CLI 入口（src.cli.main）
+├── config.yaml             # 配置（server / storage / profiles）
+├── src/
+│   ├── models.py           # Pydantic 领域模型
+│   ├── cli.py              # argparse CLI
+│   ├── actors/             # 自动发现的平台 actor
+│   │   ├── base.py         # BaseActor：register_action / init / cleanup
+│   │   ├── registry.py     # pkgutil 自动发现
+│   │   └── twitter|reddit|google|bing|product_hunt/
+│   ├── browser/            # CDP 连接 + context/page 生命周期
+│   ├── profiles/           # 占用锁（409）/ 健康探测
+│   ├── sessions/           # run → invoke → close，tombstone（410）
+│   ├── storage/            # SQLite WAL：resources / analytics_history / action_runs
+│   └── server/             # FastAPI：routes / schemas / errors
+├── docs/                   # api-design.md + 各平台指南
+├── designs/                # Web UI 原型（python3 serve.py 预览）
+├── data/                   # SQLite 数据库 + 会话文件
+└── logs/                   # 日志（7 天轮转）
 ```
 
-## 🔌 创建自定义 Actor
+依赖方向（铁律）：`server → sessions → actors → browser/profiles → storage`。
 
-在 `actors/your_platform_actor.py` 中创建新的 Actor：
+## 🔌 开发自定义 Actor
+
+创建 `src/actors/my_platform/hunt.py` —— 即被自动发现：
 
 ```python
-import logging
-from core.base_actor import BaseActor
-from core.models import Resource
+from typing import Any, Dict
+from src.actors.base import BaseActor
+from src.models import Resource
 
-logger = logging.getLogger(__name__)
-
-class YourPlatformActor(BaseActor):
-    actor_name = "your_platform_actor"
-    actor_description = "你的平台描述"
+class MyPlatformActor(BaseActor):
+    actor_name = "my_platform_actor"
+    actor_description = "我的平台 Actor"
+    mode = "browser"                     # 或 "api"
 
     def setup_actions(self):
         self.register_action(
-            "create",
-            self.action_create,
-            description="导航到页面",
-            params_schema={
-                "params": [
-                    {"name": "url", "type": "string", "required": True}
-                ]
-            }
-        )
-
-        self.register_action(
-            "extract_data",
-            self.action_extract_data,
+            "extract_data", self.action_extract_data,
             description="提取数据",
-            params_schema={
-                "params": [
-                    {"name": "max", "type": "integer", "required": False, "default": 100}
-                ]
-            }
+            params_schema={"params": [{"name": "max", "type": "integer",
+                                       "required": False, "default": 100}]},
         )
 
-    async def action_create(self, task, params):
-        url = params.get('url')
-        await task.page.goto(url)
-        return {"status": "success", "url": task.page.url}
+    async def init(self, session, params):
+        """run 时调用：导航/校验。url 已在 session.url"""
+        url = params.get("url") or session.url
+        await session.page.goto(url)
+        return {"status": "success", "url": session.page.url}
 
-    async def action_extract_data(self, task, params):
-        max_items = params.get('max', 100)
-        # 你的提取逻辑
-        resources = []
-        # ...
-        return {"status": "success", "count": len(resources), "resources": resources}
+    async def cleanup(self, session):
+        self.stop_flag = True            # 只设标志位；page 由 SessionManager 收
+        return {"status": "success"}
+
+    async def action_extract_data(self, session, params):
+        elements = await session.page.locator(".item").all()
+        resources = []                    # 构造 Resource(...)
+        stats = await session.save_resources(resources)   # upsert + 去重 + 增长快照
+        return {"status": "success", "total": len(resources), "storage_stats": stats}
 ```
 
-然后在 `config.yaml` 中注册：
-
-```yaml
-actors:
-  - name: "your_platform_actor"
-    class: "YourPlatformActor"
-    description: "你的平台 Actor"
-```
+`create` / `status` / `close` **不是** action：`run` 即 create，`GET /api/sessions/{sid}` 即 status，close 端点即 close。
 
 ## 📊 数据模型
 
-所有抓取的数据使用以下 Pydantic 模型：
+所有抓取数据使用 `src/models.py` 中的 Pydantic 模型：
 
-- **Resource** - 基础资源（内容、作者、分析、标签）
+- **Resource** - 内容、作者、analytics、话题标签、平台 slug
 - **Comment** - 评论资源
 - **Author** - 作者信息
-- **Analytics** - 互动指标（点赞、分享、浏览）
+- **Analytics** - 互动指标（点赞、回复、浏览、分享、收藏、引用）
 
 ## 🗄️ 数据存储
 
-数据存储在：
-- **SQLite** (`data/data.db`) - 合并、去重的数据
-- **JSON** (`data/{task_name}/YYYY/MM/DD/raw/`) - 原始备份
+每次抓取直接 UPSERT 进 **SQLite**（`data/spider.db`，WAL 模式）：
 
-查询数据库：
+- 按平台 ID / 规范化 URL 全局去重（可配置，默认 `both`）
+- 重复抓取刷新 `last_seen_at`、累加 `capture_count`，并向 `analytics_history` 追加增长快照
+- `action_runs` 记录每次 action 执行
+
 ```bash
-sqlite3 data/data.db "SELECT * FROM resources WHERE resource_author_name='elonmusk' LIMIT 10;"
+sqlite3 data/spider.db "SELECT pk, platform_name, like_count FROM resources ORDER BY pk DESC LIMIT 10;"
 ```
 
 ## 🛠️ 开发
 
 ```bash
-# 运行测试
-pytest tests/
-
 # 格式化代码
 black .
 
@@ -251,65 +234,39 @@ mypy .
 
 ## 📝 许可证
 
-本项目采用 MIT 许可证 - 详见 [LICENSE](LICENSE) 文件。
+MIT License - 详见 [LICENSE](LICENSE)。
 
 ## 🤝 贡献
 
-1. Fork 本仓库
-2. 创建特性分支 (`git checkout -b feature/AmazingFeature`)
-3. 提交更改 (`git commit -m 'Add some AmazingFeature'`)
-4. 推送到分支 (`git push origin feature/AmazingFeature`)
-5. 打开 Pull Request
+1. Fork 仓库
+2. 创建功能分支（`git checkout -b feature/AmazingFeature`）
+3. 提交改动（`git commit -m 'Add some AmazingFeature'`）
+4. 推送分支（`git push origin feature/AmazingFeature`）
+5. 发起 Pull Request
 
 ## ⚠️ 免责声明
 
-本工具仅供教育和研究目的使用。请遵守你所抓取平台的服务条款。
+本工具仅用于教育和研究目的。请遵守你所用平台的服务条款。
 
-## 🆚 与 Browser-Use 对比
+## 🆚 与 Browser-Use 的对比
 
 | 特性 | Info-Spider | Browser-Use |
-|------|-------------|-------------|
-| **设计理念** | 数据抓取框架 | AI 智能体浏览器自动化 |
-| **架构** | C/S 架构，服务器常驻 | Agent 模式，一次性任务 |
-| **操作方式** | 预定义 Actions | AI 自主决策 |
-| **配置方式** | YAML 配置文件 | Python 代码/CLI |
-| **使用场景** | 持续数据采集 | 一次性自动化任务 |
-| **数据存储** | 内置 SQLite + JSON | 无内置存储 |
-| **平台支持** | Twitter, Reddit, PH, Trends | 任意网站 |
-| **学习曲线** | 配置后简单 | 需要理解 Agent 概念 |
+|---------|-------------|-------------|
+| **设计理念** | 数据采集框架 | AI 智能体浏览器自动化 |
+| **架构** | C/S 模型，常驻服务器 | Agent 模式，一次性任务 |
+| **操作方式** | 每个 Actor 预定义 Action | AI 自主决策 |
+| **调用方式** | run → 调 action → close | Python 代码/CLI |
+| **适用场景** | 持续数据采集 | 一次性自动化任务 |
+| **数据存储** | 内置 SQLite + 去重 | 无内置存储 |
+| **平台支持** | Twitter、Reddit、PH、Google、Bing | 任意网站 |
 | **云服务** | 无 | Browser Use Cloud |
 
-### 核心区别
+**Info-Spider** 是**数据采集工具**：针对特定社交平台优化、预定义抓取逻辑、持久化存储与去重，**Action 约束操作空间** —— 返回结构化数据。
 
-**Info-Spider** 是**数据抓取工具**：
-- 为特定社交平台优化
-- 预定义的提取逻辑
-- 持久化数据存储和去重
-- 适合定时采集、数据监控
-- **Actions 约束了 Agent 的操作空间**，使任务更有针对性
-- **返回结构化数据**，便于后续处理和分析
-
-**Browser-Use** 是**AI 自动化助手**：
-- 通用浏览器操作
-- AI 自主规划和执行
-- 适合表单填写、购物、任务自动化
-- Agent 完全自主，操作空间无限制
-- 返回结果取决于任务，结构不固定
-
-### 如何选择
-
-**选择 Info-Spider：**
-- 需要从 Twitter/Reddit 等平台持续采集数据
-- 需要数据去重和历史存储
-- 有固定的抓取需求
-
-**选择 Browser-Use：**
-- 需要灵活的浏览器自动化
-- 任务复杂度高，需要 AI 自主决策
-- 一次性任务（填表、下单、爬取任意网站）
+**Browser-Use** 是 **AI 自动化助手**：通用浏览器操作、完全自主规划，适合表单、购物等一次性自动化。
 
 ## 🙏 致谢
 
 - [Playwright](https://playwright.dev/) - 浏览器自动化
 - [FastAPI](https://fastapi.tiangolo.com/) - API 框架
-- [Pydantic](https://pydantic-docs.helpmanual.io/) - 数据验证
+- [Pydantic](https://pydantic-docs.helpmanual.io/) - 数据校验

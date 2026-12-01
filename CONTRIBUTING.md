@@ -26,27 +26,44 @@ Enhancement suggestions are welcome! Please provide:
 
 We welcome contributions for new platforms! To add a new actor:
 
-1. **Create the actor file** in `actors/your_platform_actor.py`
-2. **Inherit from `BaseActor`** and implement required methods
-3. **Register actions** using `self.register_action()`
-4. **Add tests** in `tests/`
-5. **Update documentation** in `README.md` and `config.yaml`
+1. **Create the actor file** in `src/actors/<your_platform>/your_actor.py` — it is discovered automatically
+2. **Inherit from `BaseActor`** (set `actor_name` / `actor_description` / `mode`) and implement `init` / `cleanup`
+3. **Register business actions** using `self.register_action()` — `create` / `status` / `close` are **not** actions (run creates, GET session is status, close endpoint closes)
+4. **Save results** via `await session.save_resources(resources)` (upsert + dedup + growth snapshot)
+5. **Update documentation** in `README.md`
 
 Example structure:
 ```python
-from core.base_actor import BaseActor
+from typing import Any, Dict
+from src.actors.base import BaseActor
+from src.models import Resource
 
 class YourPlatformActor(BaseActor):
     actor_name = "your_platform_actor"
     actor_description = "Description here"
+    mode = "browser"  # or "api"
 
     def setup_actions(self):
-        self.register_action("create", self.action_create, ...)
+        self.register_action("extract_data", self.action_extract_data,
+                             description="Extract data",
+                             params_schema={"params": [...]})
 
-    async def action_create(self, task, params):
-        # Your implementation
-        pass
+    async def init(self, session, params):
+        url = params.get("url") or session.url
+        await session.page.goto(url)
+        return {"status": "success", "url": session.page.url}
+
+    async def cleanup(self, session):
+        self.stop_flag = True  # flags only; SessionManager closes pages/connections
+        return {"status": "success"}
+
+    async def action_extract_data(self, session, params) -> Dict[str, Any]:
+        resources = []  # build Resource(...) objects
+        stats = await session.save_resources(resources)
+        return {"status": "success", "storage_stats": stats}
 ```
+
+See `CLAUDE.md` for the full development guide and the dependency direction rule (`server → sessions → actors → browser/profiles → storage`).
 
 ## 🛠️ Development Setup
 
@@ -78,15 +95,19 @@ playwright install
 
 ## 🧪 Testing
 
+The test suite was removed together with the legacy task-model architecture and has
+not been rebuilt yet. When adding tests, target the new `src/` interfaces (actors,
+sessions, storage, server routes) rather than the deleted `core/` modules.
+
+Manual smoke test against a running server:
+
 ```bash
-# Run all tests
-pytest
-
-# Run with coverage
-pytest --cov=core --cov=actors
-
-# Run specific test file
-pytest tests/test_actor.py
+python main.py --server start
+python main.py --actors
+python main.py --run <actor> --profile <profile> --url <url>
+python main.py --session <sid> --action <action> --action-params '{}'
+python main.py --session <sid> --close
+python main.py --server stop
 ```
 
 ## 📤 Pull Request Process

@@ -14,26 +14,33 @@
 
 ## 📖 Overview
 
-Info-Spider is a modular web scraping framework built with **Python** and **Playwright**, designed to extract data from social media platforms including:
+Info-Spider is a C/S data collection system built with **Python** and **Playwright**. A resident server manages browser connections and SQLite storage; the CLI / HTTP API interactively drive operations through the **Actor × Session** model:
 
-- 🐦 **Twitter/X** - User tweets, trending topics, home feed
+| Concept | What it is |
+|---|---|
+| **Actor** | Built-in capability pack that registers a set of actions (Playwright page operations / API calls) |
+| **Profile** | Connection config: remote browser CDP endpoint, or API keys / proxy |
+| **Session** | One running instance of an actor = actor + profile + init params |
+
+Built-in actors cover:
+
+- 🐦 **Twitter/X** - User tweets, trending topics, random reading, tweets, articles
 - 📱 **Reddit** - Community posts and comments
-- 🚀 **Product Hunt** - Daily posts and rankings
+- 🚀 **Product Hunt** - Daily posts (GraphQL API)
 - 📈 **Google Trends** - Trend analysis data
-- 🔍 **Google/Bing Search** - Search results scraping
+- 🔍 **Google Suggest / Search & Bing Search** - Search results scraping
+
+**No task, no template, no scheduling.** Workflow: `run` (get session_id) → invoke actions repeatedly → `close`.
 
 ## ✨ Features
 
 - **AI-Native CLI** - Designed for AI agents (Claude, GPT, etc.) to control browsers autonomously
-- **Persistent Browser Sessions** - Maintain logged-in state across multiple automation tasks
-- **Modular Design** - Each platform is independently encapsulated; adding new platforms only requires creating a new handler class
+- **Persistent Browser Sessions** - Maintain logged-in state across multiple invocations
+- **Modular Design** - Drop an actor into `src/actors/<platform>/` and it is discovered automatically
 - **Server-Client Model** - Long-running server keeps browser connections alive
 - **Remote Browser Support** - Connect to browsers on remote machines (Windows/Linux)
-- **REST API** - Control actors via HTTP API
-
-## 🤖 AI-Native Design
-
-Info-Spider is specifically designed as an **AI-controlled automation tool**. Once you log into a platform (Twitter, Reddit, etc.), the AI can continue operating the browser autonomously without re-authentication.
+- **REST API** - Control actors via HTTP API (`/api/...`)
+- **Storage Out of the Box** - Every extract upserts into SQLite with global dedup and analytics growth history
 
 ## 🚀 Quick Start
 
@@ -53,60 +60,67 @@ playwright install
 
 ### Configuration
 
-Edit `config.yaml` to configure your profiles and tasks:
+Edit `config.yaml` (see `config.yaml.example`): a `server` section, a `storage` section with dedup settings, and your `profiles`:
 
 ```yaml
+server:
+  host: "127.0.0.1"
+  port: 7666
+
+storage:
+  path: "data/spider.db"
+  dedup: { strategy: "both", url_normalize: true, ttl_days: 30 }   # none|id|url|both
+
 profiles:
   - name: "twitter"
     mode: "browser"
-    browser_host: "127.0.0.1"  # or remote IP
+    browser_host: "192.168.2.119"      # remote browser IP
     port: 9222
-    browser_type: "chromium"
+    browser_type: "msedge"
 
-tasks:
-  - name: "elonmusk_tweets"
-    url: "https://x.com/elonmusk"
-    actor: "twitter_user_actor"
-    use_profile: "twitter"
-    enable: true
-    actions:
-      - action: "create"
-        params:
-          url: "https://x.com/elonmusk"
-        enabled: true
-      - action: "scroll_and_extract"
-        params:
-          scroll_times: 20
-          max: 100
-          time_range: 24
-        enabled: true
+  - name: "product_hunt"
+    mode: "api"
+    params: { api_key: "..." }
 ```
 
 ### Usage
 
 ```bash
-# Start the server
+# Server
 python main.py --server start
-
-# List available task templates
-python main.py --list-templates
-
-# Create a task instance from template
-python main.py --create-task elonmusk_tweets
-
-# Execute actions (will run all configured actions)
-python main.py --task-id <task_id> --action create
-
-# Close task and save data
-python main.py --close-task <task_id>
-
-# Stop the server
+python main.py --server status
 python main.py --server stop
+
+# Discovery
+python main.py --actors                  # capability list (actions + param schemas)
+python main.py --actor twitter_user_actor
+python main.py --profiles
+python main.py --check-profile twitter   # CDP probe → online/offline
+
+# Session lifecycle
+python main.py --run twitter_user_actor --profile twitter --url https://x.com/elonmusk
+python main.py --session sess_xxx --action scroll_and_extract \
+  --action-params '{"scroll_times": 20, "max": 100}'
+python main.py --session sess_xxx --close
+
+# Data
+python main.py --resources --platform x --query ai --sort likes --limit 20
+python main.py --resource 42             # detail with analytics growth history
+python main.py --stats
 ```
 
-### Remote Browser Setup
+Same flow over HTTP:
 
-To use a remote browser (e.g., on Windows):
+```
+POST /api/actors/{actor}/run        {profile, url, params} → 201 session_id
+POST /api/sessions/{sid}/actions/{action}   {params}      → 200 {status, ...}
+POST /api/sessions/{sid}/close                                # release profile
+GET  /api/resources | /api/resources/{pk} | /api/stats | /api/actions-log
+```
+
+Error semantics: unknown actor/action/session → 404; closed session → 410; profile missing/mode mismatch → 400; busy → 409; upstream unreachable → 503. A failed extraction inside an action is **200 + `{"status": "error"}`** (business errors don't occupy 5xx).
+
+### Remote Browser Setup
 
 **Windows:**
 ```bash
@@ -118,126 +132,99 @@ msedge.exe --remote-debugging-port=9222 --user-data-dir=./profiles/twitter
 chromium --remote-debugging-port=9222 --user-data-dir=./profiles/twitter
 ```
 
-Then update `config.yaml`:
-```yaml
-profiles:
-  - name: "twitter"
-    mode: "browser"
-    browser_host: "192.168.1.100"  # Remote IP
-    port: 9222
-    browser_type: "msedge"
-```
+One profile serves one session at a time (CDP single connection); running a second session on a busy profile returns 409.
 
 ## 📁 Project Structure
 
 ```
 info-spider/
-├── main.py                 # CLI entry point
-├── config.yaml             # Configuration file
-├── core/
-│   ├── models.py           # Pydantic data models
-│   ├── base_actor.py       # Base actor class
-│   ├── actor_server.py     # FastAPI server
-│   ├── task_instance.py    # Task instance management
-│   ├── task_storage.py     # SQLite storage
-│   ├── actor_registry.py   # Actor registry
-│   └── plugin_loader.py    # Actor discovery
-├── actors/                 # Platform actors
-│   ├── twitter_user.py
-│   ├── reddit_community_actor.py
-│   └── ...
-├── data/
-│   └── tasks/              # Per-task data directories
-├── logs/                   # Log files (7-day rotation)
-└── tests/                  # Test files
+├── main.py                 # CLI entry (src.cli.main)
+├── config.yaml             # Configuration (server / storage / profiles)
+├── src/
+│   ├── models.py           # Pydantic domain models
+│   ├── cli.py              # argparse CLI
+│   ├── actors/             # Auto-discovered platform actors
+│   │   ├── base.py         # BaseActor: register_action / init / cleanup
+│   │   ├── registry.py     # pkgutil auto-discovery
+│   │   └── twitter|reddit|google|bing|product_hunt/
+│   ├── browser/            # CDP connection + context/page lifecycle
+│   ├── profiles/           # Occupancy lock (409) / health probe
+│   ├── sessions/           # run → invoke → close, tombstone (410)
+│   ├── storage/            # SQLite WAL: resources / analytics_history / action_runs
+│   └── server/             # FastAPI: routes / schemas / errors
+├── docs/                   # api-design.md + platform guides
+├── designs/                # Web UI prototype (python3 serve.py)
+├── data/                   # SQLite db + per-session files
+└── logs/                   # Log files (7-day rotation)
 ```
+
+Dependency direction (iron rule): `server → sessions → actors → browser/profiles → storage`.
 
 ## 🔌 Creating Custom Actors
 
-Create a new actor in `actors/your_platform_actor.py`:
+Create `src/actors/my_platform/hunt.py` — it is discovered automatically:
 
 ```python
-import logging
-from core.base_actor import BaseActor
-from core.models import Resource
+from typing import Any, Dict
+from src.actors.base import BaseActor
+from src.models import Resource
 
-logger = logging.getLogger(__name__)
-
-class YourPlatformActor(BaseActor):
-    actor_name = "your_platform_actor"
-    actor_description = "Your platform description"
+class MyPlatformActor(BaseActor):
+    actor_name = "my_platform_actor"
+    actor_description = "My platform Actor"
+    mode = "browser"                     # or "api"
 
     def setup_actions(self):
         self.register_action(
-            "create",
-            self.action_create,
-            description="Navigate to page",
-            params_schema={
-                "params": [
-                    {"name": "url", "type": "string", "required": True}
-                ]
-            }
-        )
-
-        self.register_action(
-            "extract_data",
-            self.action_extract_data,
+            "extract_data", self.action_extract_data,
             description="Extract data",
-            params_schema={
-                "params": [
-                    {"name": "max", "type": "integer", "required": False, "default": 100}
-                ]
-            }
+            params_schema={"params": [{"name": "max", "type": "integer",
+                                       "required": False, "default": 100}]},
         )
 
-    async def action_create(self, task, params):
-        url = params.get('url')
-        await task.page.goto(url)
-        return {"status": "success", "url": task.page.url}
+    async def init(self, session, params):
+        """Called on run: navigate / verify. url is in session.url"""
+        url = params.get("url") or session.url
+        await session.page.goto(url)
+        return {"status": "success", "url": session.page.url}
 
-    async def action_extract_data(self, task, params):
-        max_items = params.get('max', 100)
-        # Your extraction logic here
-        resources = []
-        # ...
-        return {"status": "success", "count": len(resources), "resources": resources}
+    async def cleanup(self, session):
+        self.stop_flag = True            # set flags only; SessionManager closes the page
+        return {"status": "success"}
+
+    async def action_extract_data(self, session, params):
+        elements = await session.page.locator(".item").all()
+        resources = []                    # build Resource(...) objects
+        stats = await session.save_resources(resources)   # upsert + dedup + growth snapshot
+        return {"status": "success", "total": len(resources), "storage_stats": stats}
 ```
 
-Then register it in `config.yaml`:
-
-```yaml
-actors:
-  - name: "your_platform_actor"
-    class: "YourPlatformActor"
-    description: "Your platform actor"
-```
+`create` / `status` / `close` are **not** actions: `run` creates the session, `GET /api/sessions/{sid}` is status, the close endpoint is close.
 
 ## 📊 Data Models
 
-All scraped data uses the following Pydantic models:
+All scraped data uses Pydantic models in `src/models.py`:
 
-- **Resource** - Base resource with content, author, analytics, hashtags
-- **Comment** - Comment resource
-- **Author** - Author information
-- **Analytics** - Engagement metrics (likes, shares, views)
+- **Resource** - content, author, analytics, hashtags, platform slug
+- **Comment** - comment resource
+- **Author** - author information
+- **Analytics** - engagement metrics (likes, replies, views, shares, bookmarks, references)
 
 ## 🗄️ Data Storage
 
-Data is stored in:
-- **SQLite** (`data/data.db`) - Merged, deduplicated data
-- **JSON** (`data/{task_name}/YYYY/MM/DD/raw/`) - Raw backups
+Every extract action upserts directly into **SQLite** (`data/spider.db`, WAL mode):
 
-Query the database:
+- Global dedup by platform id / normalized URL (configurable, `both` by default)
+- Each re-capture refreshes `last_seen_at`, bumps `capture_count`, and appends an `analytics_history` snapshot
+- `action_runs` records every action execution
+
 ```bash
-sqlite3 data/data.db "SELECT * FROM resources WHERE resource_author_name='elonmusk' LIMIT 10;"
+sqlite3 data/spider.db "SELECT pk, platform_name, like_count FROM resources ORDER BY pk DESC LIMIT 10;"
 ```
 
 ## 🛠️ Development
 
 ```bash
-# Run tests
-pytest tests/
-
 # Format code
 black .
 
@@ -266,43 +253,17 @@ This tool is for educational and research purposes only. Please respect the term
 | Feature | Info-Spider | Browser-Use |
 |---------|-------------|-------------|
 | **Design Philosophy** | Data scraping framework | AI agent browser automation |
-| **Architecture** | C/S model, persistent server | Agent mode, one-time tasks |
-| **Operation Method** | Predefined Actions | AI autonomous decision-making |
-| **Configuration** | YAML config files | Python code/CLI |
+| **Architecture** | C/S model, resident server | Agent mode, one-time tasks |
+| **Operation Method** | Predefined Actions per Actor | AI autonomous decision-making |
+| **Invocation** | run → invoke actions → close | Python code/CLI |
 | **Use Cases** | Continuous data collection | One-time automation tasks |
-| **Data Storage** | Built-in SQLite + JSON | No built-in storage |
-| **Platform Support** | Twitter, Reddit, PH, Trends | Any website |
-| **Learning Curve** | Simple after configuration | Requires understanding Agent concepts |
+| **Data Storage** | Built-in SQLite with dedup | No built-in storage |
+| **Platform Support** | Twitter, Reddit, PH, Google, Bing | Any website |
 | **Cloud Service** | None | Browser Use Cloud |
 
-### Key Differences
+**Info-Spider** is a **data scraping tool**: optimized for specific social platforms, predefined extraction logic, persistent storage and deduplication, and **Actions constrain the operation space** — results come back structured.
 
-**Info-Spider** is a **data scraping tool**:
-- Optimized for specific social platforms
-- Predefined extraction logic
-- Persistent data storage and deduplication
-- Ideal for scheduled collection and data monitoring
-- **Actions constrain the Agent's operation space**, making tasks more targeted
-- **Returns structured data** for easy processing and analysis
-
-**Browser-Use** is an **AI automation assistant**:
-- Universal browser operations
-- AI autonomous planning and execution
-- Suitable for form filling, shopping, task automation
-- Agent is fully autonomous with unrestricted operation space
-- Returns task-dependent results with flexible structure
-
-### When to Choose
-
-**Choose Info-Spider:**
-- Need continuous data collection from Twitter/Reddit
-- Need data deduplication and historical storage
-- Have fixed scraping requirements
-
-**Choose Browser-Use:**
-- Need flexible browser automation
-- Tasks require AI autonomous decision-making
-- One-time tasks (forms, orders, scraping any website)
+**Browser-Use** is an **AI automation assistant**: universal browser operations with fully autonomous planning, suited to forms, shopping, and one-off automation.
 
 ## 🙏 Acknowledgments
 

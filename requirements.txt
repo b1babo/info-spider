@@ -19,5 +19,3 @@ jmespath>=1.0.1
 # GraphQL
 graphene>=3.4.3
 
-# Scheduling
-apscheduler>=3.11.1
