@@ -217,8 +217,9 @@ class RedditCommunityActor(BaseActor):
                 author_url=f"https://www.reddit.com/user/{author_name}/"
             )
 
-            # 提取评论
-            comments_tree = await self._parse_comments(page, max_depth, max_per_level)
+            # 提取评论（post permalink 供构造评论自身 URL）
+            comments_tree = await self._parse_comments(page, max_depth, max_per_level,
+                                                       post_permalink=permalink)
 
             resource = Resource(
                 comment_resource=comments_tree,
@@ -277,8 +278,9 @@ class RedditCommunityActor(BaseActor):
             logger.warning(f"提取 Flair 失败: {e}")
         return hashtags
 
-    async def _parse_comments(self, page: Page, max_depth: int, max_per_level: int, current_depth: int = 1) -> List[Resource]:
-        """递归解析评论"""
+    async def _parse_comments(self, page: Page, max_depth: int, max_per_level: int,
+                              current_depth: int = 1, post_permalink: str = "") -> List[Resource]:
+        """递归解析评论（post_permalink 用于给评论构造自身 permalink URL）"""
         if current_depth > max_depth:
             return []
 
@@ -312,7 +314,8 @@ class RedditCommunityActor(BaseActor):
 
             # 使用专门的递归方法处理每个评论
             for comment_elem in comment_elems:
-                comment_obj = await self._parse_single_comment(comment_elem, max_depth, max_per_level, current_depth)
+                comment_obj = await self._parse_single_comment(comment_elem, max_depth, max_per_level,
+                                                               current_depth, post_permalink)
                 if comment_obj:
                     parsed_comments.append(comment_obj)
 
@@ -321,7 +324,8 @@ class RedditCommunityActor(BaseActor):
 
         return parsed_comments
 
-    async def _parse_single_comment(self, comment_elem, max_depth: int, max_per_level: int, current_depth: int) -> Optional[Resource]:
+    async def _parse_single_comment(self, comment_elem, max_depth: int, max_per_level: int,
+                                    current_depth: int, post_permalink: str = "") -> Optional[Resource]:
         """解析单个评论（用于递归）"""
         if current_depth > max_depth:
             return None
@@ -334,6 +338,17 @@ class RedditCommunityActor(BaseActor):
             self._seen_comment_ids.add(c_id)
             c_author = await comment_elem.get_attribute("author") or ""
             c_score = await comment_elem.get_attribute("score") or "0"
+
+            # 评论自身 permalink：DOM permalink 属性优先，回退由帖子 URL + 评论 id 构造
+            # （resource_url 曾用作者主页——点击进不去评论本体，也引发过 url 去重撞行）
+            c_permalink = await comment_elem.get_attribute("permalink") or ""
+            if c_permalink:
+                c_url = "https://www.reddit.com" + c_permalink
+            elif post_permalink:
+                cid = c_id[3:] if c_id.startswith("t1_") else c_id
+                c_url = f"https://www.reddit.com{post_permalink}comment/{cid}/"
+            else:
+                c_url = f"https://www.reddit.com/user/{c_author}/"
 
             # 提取评论内容 - 使用 query_selector 而不是 locator
             c_text = ""
@@ -360,7 +375,8 @@ class RedditCommunityActor(BaseActor):
                     child_elems = await comment_elem.query_selector_all("shreddit-comment")
                     if child_elems and len(child_elems) > 0:
                         for child_elem in child_elems[:max_per_level]:
-                            child_comment = await self._parse_single_comment(child_elem, max_depth, max_per_level, current_depth + 1)
+                            child_comment = await self._parse_single_comment(child_elem, max_depth, max_per_level,
+                                                                             current_depth + 1, post_permalink)
                             if child_comment:
                                 child_comments.append(child_comment)
                 except Exception as e:
@@ -368,7 +384,7 @@ class RedditCommunityActor(BaseActor):
 
             return Resource(
                 id=c_id,
-                resource_url=f"https://www.reddit.com/user/{c_author}/",
+                resource_url=c_url,
                 resource_content=c_text,
                 resource_type="comment",
                 resource_platform="Reddit",

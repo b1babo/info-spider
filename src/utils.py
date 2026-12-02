@@ -212,6 +212,26 @@ def remove_query_params(url):
     return f"{r}"
 
 
+import html as _html
+import re as _re
+
+def html_to_text(raw: str) -> str:
+    """HTML 转纯文本（入库内容列用）：块级标签换行、剥其余标签、反转义实体。
+
+    Product Hunt 等 API 的 body/description 字段返回 HTML，直接入库会在
+    UI/搜索里露出标签符号。"""
+    if not raw or "<" not in raw:
+        return raw or ""
+    text = _re.sub(r"(?i)<\s*br\s*/?>", "\n", raw)
+    text = _re.sub(r"(?i)</\s*(p|div|li|h[1-6]|blockquote|tr)\s*>", "\n", text)
+    text = _re.sub(r"<[^>]+>", "", text)
+    text = _html.unescape(text)
+    # 压掉多余空行（保留单换行的段落感）
+    text = _re.sub(r"[ \t]+", " ", text)
+    text = _re.sub(r"\n{3,}", "\n\n", text)
+    return text.strip()
+
+
 if __name__ == "__main__":
     date_str = "Sat Dec 06 10:00:06 +0000 2025"
     print(time_within(date_str))

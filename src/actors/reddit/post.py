@@ -269,9 +269,13 @@ class RedditPostActor(BaseActor):
             logger.info(f"[RedditPostActor] Found {len(comment_elements)} comment elements")
 
             # 使用与 RedditCommunityActor 相同的递归方法处理每个评论
+            # 帖子页 URL 供构造评论自身 permalink
+            from urllib.parse import urlsplit
+            post_url_path = urlsplit(session.page.url).path
             for i, comment_elem in enumerate(comment_elements[:max_comments]):
                 try:
-                    comment_resource = await self._parse_single_comment(comment_elem, max_depth=1, max_per_level=0, current_depth=1)
+                    comment_resource = await self._parse_single_comment(comment_elem, max_depth=1, max_per_level=0,
+                                                                        current_depth=1, post_url_path=post_url_path)
                     if comment_resource:
                         comment_resources.append(comment_resource)
 
@@ -292,7 +296,8 @@ class RedditPostActor(BaseActor):
 
         return comments, comment_resources
 
-    async def _parse_single_comment(self, comment_elem, max_depth: int, max_per_level: int, current_depth: int) -> Optional[Resource]:
+    async def _parse_single_comment(self, comment_elem, max_depth: int, max_per_level: int,
+                                    current_depth: int, post_url_path: str = "") -> Optional[Resource]:
         """解析单个评论（与 RedditCommunityActor 完全一致）"""
         if current_depth > max_depth:
             return None
@@ -306,6 +311,16 @@ class RedditPostActor(BaseActor):
             self._seen_comment_ids.add(c_id)
             c_author = await comment_elem.get_attribute("author") or ""
             c_score = await comment_elem.get_attribute("score") or "0"
+
+            # 评论自身 permalink：DOM permalink 属性优先，回退由帖子 URL + 评论 id 构造
+            c_permalink = await comment_elem.get_attribute("permalink") or ""
+            if c_permalink:
+                c_url = "https://www.reddit.com" + c_permalink
+            elif post_url_path:
+                cid = c_id[3:] if c_id.startswith("t1_") else c_id
+                c_url = f"https://www.reddit.com{post_url_path}comment/{cid}/"
+            else:
+                c_url = f"https://www.reddit.com/user/{c_author}/"
 
             # 提取评论内容 - 使用与 RedditCommunityActor 相同的 selector
             c_text = ""
@@ -340,7 +355,7 @@ class RedditPostActor(BaseActor):
 
             return Resource(
                 id=c_id,
-                resource_url=f"https://www.reddit.com/user/{c_author}/",
+                resource_url=c_url,
                 resource_content=c_text,
                 resource_type="comment",
                 resource_platform="Reddit",

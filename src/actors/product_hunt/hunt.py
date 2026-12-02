@@ -180,7 +180,7 @@ class ProductHuntActor(BaseActor):
             comments = []
             for ct in product.get("comments", {}).get("edges", []):
                 comment = ct.get("node", {})
-                c_content = comment.get("body", "")
+                c_content = utils.html_to_text(comment.get("body", ""))
                 c_url = utils.remove_query_params(comment.get("url", ""))
 
                 c = Resource(
@@ -198,7 +198,8 @@ class ProductHuntActor(BaseActor):
 
             # 构建产品内容
             w_url = utils.remove_query_params(product.get('website', ''))
-            resource_content = f"#{product.get('name')} - {product.get('tagline')}\n## description\n  {product.get('description')}\n## website\n  {w_url}"
+            description = utils.html_to_text(product.get("description", ""))
+            resource_content = f"#{product.get('name')} - {product.get('tagline')}\n## description\n  {description}\n## website\n  {w_url}"
 
             r_url = utils.remove_query_params(product.get("url", ""))
 
