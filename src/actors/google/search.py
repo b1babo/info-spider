@@ -17,7 +17,7 @@ from typing import List, Dict, Any, Optional
 from urllib.parse import urlencode, urlparse, parse_qs
 
 from src.actors.base import BaseActor
-from src.models import Resource, Author, Analytics
+from src.models import Resource, Author, Analytics, keyword_id
 from src.page_extract import extract_and_save
 
 logger = logging.getLogger(__name__)
@@ -129,7 +129,7 @@ class GoogleSearchActor(BaseActor):
         self.register_action(
             "extract_page",
             lambda session, action_params: extract_and_save(
-                session, self.actor_name,
+                session, "Google Search",
                 max_sections=action_params.get("max_sections", 20),
             ),
             description="抽取当前已导航页面的 title/meta/H2 章节（任意 URL，通用选择器）",
@@ -674,10 +674,6 @@ class GoogleSearchActor(BaseActor):
                 resource_content=result.snippet,
                 description=result.title,
                 resource_platform="Google Search",
-                resource_platform_url=self.current_url,
-                resource_author_name="",
-                resource_author_display_name="",
-                resource_author_url="",
                 analytics=Analytics(
                     view_count=0,
                     like_count=0,
@@ -687,22 +683,18 @@ class GoogleSearchActor(BaseActor):
             resource.urls = [{"type": "search_result", "rank": result.rank, "display_url": result.display_url}]
             resources.append(resource)
 
-        # 相关搜索结果
+        # 相关搜索词：本质是 keyword（与 suggest 词同 id 规则，词谱系串联）
         for related in self.related_searches:
             from urllib.parse import urlencode
             search_url = f"{self.SEARCH_URL}?{urlencode({'q': related.query})}"
 
             resource = Resource(
-                id=f"gs_rel_{hashlib.md5(related.query.encode('utf-8')).hexdigest()[:12]}",
-                resource_type="related_search",
+                id=keyword_id(related.query),
+                resource_type="keyword",
                 resource_url=search_url,
-                resource_content="",
-                description=related.display_text,
+                resource_content=related.query,
+                description="相关搜索词",
                 resource_platform="Google Search",
-                resource_platform_url=self.current_url,
-                resource_author_name="",
-                resource_author_display_name="",
-                resource_author_url="",
                 analytics=Analytics(
                     view_count=0,
                     like_count=0,
@@ -724,10 +716,6 @@ class GoogleSearchActor(BaseActor):
                 resource_content="",
                 description=paa.question,
                 resource_platform="Google Search",
-                resource_platform_url=self.current_url,
-                resource_author_name="",
-                resource_author_display_name="",
-                resource_author_url="",
                 analytics=Analytics(
                     view_count=0,
                     like_count=0,
@@ -741,15 +729,11 @@ class GoogleSearchActor(BaseActor):
         for product in self.related_products:
             resource = Resource(
                 id=f"gs_rp_{hashlib.md5(product.query.encode('utf-8')).hexdigest()[:12]}",
-                resource_type="related_product",
+                resource_type="shopping_result",
                 resource_url=product.url,
                 resource_content="",
                 description=product.display_text,
                 resource_platform="Google Search",
-                resource_platform_url=self.current_url,
-                resource_author_name="",
-                resource_author_display_name="",
-                resource_author_url="",
                 analytics=Analytics(
                     view_count=0,
                     like_count=0,
@@ -760,6 +744,23 @@ class GoogleSearchActor(BaseActor):
             resources.append(resource)
 
         return resources
+
+    def _query_parent_resource(self) -> Optional[Resource]:
+        """输入建档：当前查询词 → keyword 父资源（id 与 suggest 词同规则）。
+        查询词拿不到（直接导航到非搜索 URL）时不建档，产出的父数组为空"""
+        query = (self.current_query or "").strip()
+        if not query:
+            return None
+        from urllib.parse import urlencode
+        return Resource(
+            id=keyword_id(query),
+            resource_type="keyword",
+            resource_url=self.current_url or f"{self.SEARCH_URL}?{urlencode({'q': query})}",
+            resource_content=query,
+            description="搜索查询词",
+            resource_platform="Google Search",
+            resource_author_name="Google Search",
+        )
 
     async def action_scroll_and_extract(self, session, action_params: Dict[str, Any]) -> Dict[str, Any]:
         """滚动页面并提取结果并保存到数据库"""
@@ -825,13 +826,15 @@ class GoogleSearchActor(BaseActor):
 
         logger.info(f"[scroll_and_extract] 提取完成: 结果={len(self.results)}, 相关={len(self.related_searches)}, PAA={len(self.people_also_ask)}, 产品={len(self.related_products)}")
 
-        # 保存数据到数据库（即存即落库）
+        # 保存数据到数据库（即存即落库）：查询词建档为父，结果进其 output_ids
         stats = None
 
         if self.results or self.related_searches or self.people_also_ask or self.related_products:
             resources = self._results_to_resources()
 
-            stats = await session.save_resources(resources)
+            stats = await session.save_resources(
+                resources, parent_resource=self._query_parent_resource()
+            )
             logger.info(f"[scroll_and_extract] 保存完成: added={stats['added']}, skipped={stats['skipped']}")
 
         return {

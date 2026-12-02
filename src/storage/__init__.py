@@ -19,8 +19,9 @@ class Storage:
         self.resources = ResourceStorage(self.db, dedup)
         self.action_log = ActionLog(self.db)
 
-    async def save_resources(self, resources: list[Resource], session_id: str, actor: str) -> dict:
-        return await self.resources.save_resources(resources, session_id, actor)
+    async def save_resources(self, resources: list[Resource], session_id: str, actor: str,
+                             parent_resource=None) -> dict:
+        return await self.resources.save_resources(resources, session_id, actor, parent_resource)
 
     def close(self):
         self.db.close()

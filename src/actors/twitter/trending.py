@@ -235,11 +235,10 @@ class TwitterTrendingActor(BaseActor):
 
         resource = Resource(
             description=description,
-            resource_type="trend",
+            resource_type="hot_topic",
             resource_url=resource_url,
             resource_content=resource_content,
             resource_platform="X/Twitter",
-            resource_platform_url="https://x.com",
             is_pinned=False,
             analytics=analytics,
         )

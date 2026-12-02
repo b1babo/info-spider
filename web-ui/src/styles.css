@@ -301,6 +301,27 @@ a { color: inherit; }
 .comment-time { font-size: 11px; color: var(--text-3); }
 .comment-body { font-size: 13px; line-height: 1.7; color: var(--text-2); margin-top: 3px; }
 
+/* 谱系区块（详情页：父 → 本资源 → 产出 → 评论） */
+.lineage-block { margin-top: 8px; }
+.lineage-title {
+  font-size: 11px; font-weight: 650; letter-spacing: 0.4px;
+  color: var(--text-3); text-transform: uppercase; margin-bottom: 2px;
+}
+.lineage-row {
+  display: flex; align-items: center; gap: 8px; padding: 7px 10px;
+  border-radius: 8px; color: inherit; text-decoration: none;
+  border: 1px solid var(--border); margin-top: 6px; background: var(--surface);
+}
+.lineage-row:hover { background: var(--surface-2); border-color: var(--border-strong, var(--border)); }
+.lineage-row .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.lineage-row .lr-content {
+  font-size: 12.5px; color: var(--text-2); overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0;
+}
+.lineage-row .sub { font-size: 11px; color: var(--text-3); flex: none; }
+.lineage-comment { display: block; color: inherit; text-decoration: none; border-radius: 8px; padding: 11px 10px; margin: 0 -10px; }
+.lineage-comment:hover { background: var(--surface-2); }
+
 .rail { display: flex; flex-direction: column; gap: 14px; position: sticky; top: 28px; }
 .rail-card { padding: 16px 18px; }
 .eng-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1px; background: var(--border); border: 1px solid var(--border); border-radius: 8px; overflow: hidden; margin-top: 12px; }

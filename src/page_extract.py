@@ -3,16 +3,16 @@
 供搜索类 actor 注册 ``extract_page`` action 使用：session init 已导航到任意 URL 后，
 抽取 title、meta description、H2 章节（标题 + 其后正文要点），保存为 Resource 记录：
 
-- ``page_meta``：description=页面标题，resource_content=meta description
+- ``page``：页面本身（description=页面标题，resource_content=meta description）
 - ``page_section``：每条 H2 章节，description=章节标题，resource_content=正文要点，
-  ``urls=[{"type": "page_section", "rank", "heading"}]``
+  ``urls=[{"type": "page_section", "rank", "heading"}]``；章节 pk 进 page 的 output_ids
 
 zed-agent 侧（serp.fetch_page_content）消费返回的 {title, meta_description,
 sections} 还原正文。与搜索结果抽取（scroll_and_extract）互不干扰。
 """
 import hashlib
 import logging
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Tuple
 
 from src.models import Analytics, Resource
 
@@ -87,23 +87,24 @@ async def extract_page_content(session, max_sections: int = 20) -> Dict[str, Any
     }
 
 
-def page_resources(result: Dict[str, Any], platform: str) -> List[Resource]:
-    """抽取结果转 Resource 记录（page_meta + page_section*）."""
+def page_resources(result: Dict[str, Any], platform: str) -> Tuple[Resource, List[Resource]]:
+    """抽取结果转 Resource 记录，返回 (page 父资源, page_section 子列表).
+
+    入库时把 section 列表作为产出传给 save_resources(parent_resource=page)，
+    章节 pk 即进 page 的 output_ids。"""
     rid_base = hashlib.md5(result["url"].encode("utf-8")).hexdigest()[:12]
-    resources = [
-        Resource(
-            id=f"pg_{rid_base}",
-            resource_type="page_meta",
-            resource_url=result["url"],
-            resource_content=result.get("meta_description", ""),
-            description=result.get("title", ""),
-            resource_platform=platform,
-            resource_platform_url=result["url"],
-            analytics=Analytics(),
-        )
-    ]
+    page = Resource(
+        id=f"pg_{rid_base}",
+        resource_type="page",
+        resource_url=result["url"],
+        resource_content=result.get("meta_description", ""),
+        description=result.get("title", ""),
+        resource_platform=platform,
+        analytics=Analytics(),
+    )
+    sections = []
     for rank, sec in enumerate(result.get("sections", []), start=1):
-        resources.append(
+        sections.append(
             Resource(
                 id=f"pg_{rid_base}_{rank}",
                 resource_type="page_section",
@@ -111,26 +112,23 @@ def page_resources(result: Dict[str, Any], platform: str) -> List[Resource]:
                 resource_content=sec.get("body", "")[:_SECTION_BODY_LIMIT],
                 description=sec.get("heading", ""),
                 resource_platform=platform,
-                resource_platform_url=result["url"],
                 analytics=Analytics(),
                 urls=[{"type": "page_section", "rank": rank, "heading": sec.get("heading", "")}],
             )
         )
-    return resources
+    return page, sections
 
 
-async def extract_and_save(session, actor_name: str, max_sections: int = 20) -> Dict[str, Any]:
+async def extract_and_save(session, platform: str, max_sections: int = 20) -> Dict[str, Any]:
     """抽取当前页面并保存（run → extract_page，即存即落库）."""
     result = await extract_page_content(session, max_sections)
-    resources = page_resources(result, actor_name)
+    page_res, section_res = page_resources(result, platform)
 
-    stats = None
-    if resources:
-        stats = await session.save_resources(resources)
+    stats = await session.save_resources(section_res, parent_resource=page_res)
 
     logger.info(
         f"[extract_page] url={result['url']} 章节={len(result.get('sections', []))} "
-        f"saved={stats is not None}"
+        f"added={stats.get('added')}"
     )
     return {
         "status": "success",

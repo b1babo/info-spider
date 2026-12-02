@@ -41,10 +41,35 @@ class ResourceMedia(MyBase):
     media_url: str = ""
 
 
+# resource_type 只描述"我是什么"，必填枚举（见 docs/schema-design.md）：
+# 与谁产生我、我产出谁无关——产出关系由 output_ids / comment_ids 数组承载
+RESOURCE_TYPES = Literal[
+    "keyword",            # 词：搜索建议、相关搜索词（输入建档同用此类型，词谱系由此串联）
+    "hot_topic",          # X 热搜榜单项
+    "keyword_trend",      # 关键词的搜索趋势报告（google trends）
+    "tweet",              # 推文（含回复推文）
+    "article",            # X 长文
+    "post",               # reddit 帖子
+    "product",            # product hunt 产品
+    "comment",            # 评论（也是资源，入主表）
+    "search_result",      # 搜索引擎自然结果（google/bing 统一）
+    "people_also_ask",    # 相关问题
+    "shopping_result",    # google 购物建议
+    "page",               # 通用页面抽取：页面本身
+    "page_section",       # 通用页面抽取：H2 章节
+]
+
+
+def keyword_id(word: str) -> str:
+    """关键词统一 id：suggest 建议词、搜索查询词、trends 输入词共用同一规则，
+    同一个词在各处建档命中同一条资源，词谱系借此串联"""
+    import hashlib
+    return f"kw_{hashlib.md5(word.strip().lower().encode('utf-8')).hexdigest()[:16]}"
+
+
 class ResourceBase(MyBase):
     id: str = ""
-    # share original conversation
-    resource_type: str = "original"
+    resource_type: RESOURCE_TYPES
     resource_url: str = ""
     resource_content: str = ""
 
@@ -53,7 +78,6 @@ class ResourceBase(MyBase):
     resource_author_url: str = ""
 
     resource_platform: str = ""
-    resource_platform_url: str = ""
 
     urls: List = Field(default_factory=list)
 
@@ -66,17 +90,14 @@ class ResourceBase(MyBase):
     is_pinned: bool = False
     analytics: Analytics = Field(default_factory=Analytics)
 
-
-class Comment(ResourceBase):
-    pass
+    # 生我时的搜索条件（time_range / geo / language…），多数资源为空
+    conditions: Dict[str, Any] = Field(default_factory=dict)
 
 
 class Resource(ResourceBase):
     description: str = ""
-    reference_resource: List = Field(default_factory=list)
-    share_resource: List = Field(default_factory=list)
-    conversation_resource: List = Field(default_factory=list)
-
+    # 内存嵌套：storage 落库时展开为独立的 comment 资源行并回填 comment_ids
+    # （若本资源自身是 comment，则嵌套的是楼中楼，走 output_ids）
     comment_resource: List = Field(default_factory=list)
 
 

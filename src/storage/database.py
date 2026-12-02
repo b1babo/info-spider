@@ -9,20 +9,22 @@ PRAGMA foreign_keys=ON;
 
 CREATE TABLE IF NOT EXISTS resources (
     pk                    INTEGER PRIMARY KEY AUTOINCREMENT,
-    id                    TEXT NOT NULL DEFAULT '',
+    id                    TEXT NOT NULL DEFAULT '',        -- 平台原生 id / 库内派生 id（kw_<hash> 等），去重键①
     platform              TEXT NOT NULL DEFAULT '',        -- slug: x / reddit / product_hunt ...
-    platform_name         TEXT NOT NULL DEFAULT '',        -- 原始展示名: X/Twitter ...
-    resource_type         TEXT NOT NULL DEFAULT '',
+    resource_type         TEXT NOT NULL,                   -- 必填枚举，无默认值（见 docs/schema-design.md）
     resource_url          TEXT NOT NULL DEFAULT '',
-    url_normalized        TEXT NOT NULL DEFAULT '',
+    url_normalized        TEXT NOT NULL DEFAULT '',        -- 去重键②
     resource_content      TEXT NOT NULL DEFAULT '',
     description           TEXT NOT NULL DEFAULT '',
-    author_id             TEXT NOT NULL DEFAULT '',
     author_name           TEXT NOT NULL DEFAULT '',
     author_display_name   TEXT NOT NULL DEFAULT '',
     author_url            TEXT NOT NULL DEFAULT '',
     resource_create_time  TEXT,
-    hashtags              TEXT NOT NULL DEFAULT '',        -- json array（冗余，列表页免 join）
+    hashtags              TEXT NOT NULL DEFAULT '',        -- json array（只装真标签：Flair/topics）
+    -- 关系（正向 id 数组，指向本表 pk；UPDATE 永不覆盖，只能增量追加）
+    output_ids            TEXT NOT NULL DEFAULT '[]',      -- 关系①：本资源产出过的资源 pk
+    comment_ids           TEXT NOT NULL DEFAULT '[]',      -- 关系②：评论资源的 pk
+    conditions            TEXT NOT NULL DEFAULT '{}',      -- 生我时的搜索条件 json
     -- 最新互动数据（每次抓取覆盖，快照在 analytics_history）
     view_count            INTEGER NOT NULL DEFAULT 0,
     like_count            INTEGER NOT NULL DEFAULT 0,
@@ -36,13 +38,16 @@ CREATE TABLE IF NOT EXISTS resources (
     capture_count         INTEGER NOT NULL DEFAULT 1,
     last_session_id       TEXT NOT NULL DEFAULT '',
     last_actor            TEXT NOT NULL DEFAULT '',
-    raw_json              TEXT NOT NULL,                   -- 完整 Resource（含 media/urls/引用关系等）
-    UNIQUE(id, platform)
+    raw_json              TEXT NOT NULL                    -- 完整 Resource（media/urls/is_pinned 等）
 );
+-- id 不设 UNIQUE：关键词 kw_<hash> 需要跨 platform 命中同一条（词谱系），
+-- 去重由代码按 (platform,id) → 全局 id → url 三级匹配负责
+CREATE INDEX IF NOT EXISTS idx_resources_id        ON resources(id);
 CREATE INDEX IF NOT EXISTS idx_resources_platform  ON resources(platform);
 CREATE INDEX IF NOT EXISTS idx_resources_url_norm  ON resources(url_normalized);
 CREATE INDEX IF NOT EXISTS idx_resources_last_seen ON resources(last_seen_at);
 CREATE INDEX IF NOT EXISTS idx_resources_likes     ON resources(like_count);
+CREATE INDEX IF NOT EXISTS idx_resources_type      ON resources(resource_type);
 
 CREATE TABLE IF NOT EXISTS analytics_history (
     id           INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -59,17 +64,8 @@ CREATE TABLE IF NOT EXISTS analytics_history (
 CREATE INDEX IF NOT EXISTS idx_history_resource ON analytics_history(resource_pk);
 CREATE INDEX IF NOT EXISTS idx_history_captured ON analytics_history(captured_at);
 
-CREATE TABLE IF NOT EXISTS comments (
-    id            INTEGER PRIMARY KEY AUTOINCREMENT,
-    resource_pk   INTEGER NOT NULL REFERENCES resources(pk) ON DELETE CASCADE,
-    comment_id    TEXT NOT NULL DEFAULT '',
-    author_name   TEXT NOT NULL DEFAULT '',
-    content       TEXT NOT NULL DEFAULT '',
-    like_count    INTEGER NOT NULL DEFAULT 0,
-    created_time  TEXT,
-    raw_json      TEXT NOT NULL DEFAULT '',
-    UNIQUE(resource_pk, comment_id)
-);
+-- comments 表已废除（2026-12 schema 定稿）：评论也是资源，直接入 resources 主表
+-- （resource_type='comment'），父资源用 comment_ids 数组引用；楼中楼走评论自身 output_ids
 
 CREATE TABLE IF NOT EXISTS hashtags (
     id           INTEGER PRIMARY KEY AUTOINCREMENT,

@@ -13,7 +13,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from src.actors.base import BaseActor
-from src.models import Resource, Analytics
+from src.models import Resource, Analytics, keyword_id
 from src import utils
 
 logger = logging.getLogger(__name__)
@@ -146,11 +146,13 @@ class GoogleTrendsActor(BaseActor):
             await asyncio.sleep(5)
 
             # 点击下载按钮获取数据
-            result = await self._click_download_button(session, keyword, download_dir)
+            result = await self._click_download_button(session, keyword, download_dir,
+                                                       time_range=time_range, geo=geo)
 
-            # 保存数据到数据库
+            # 保存数据到数据库：查询词建档为父，趋势报告与相关查询词进其 output_ids
             if result.get("status") == "success" and self.resources:
-                stats = await self._save_data(session)
+                stats = await self._save_data(
+                    session, parent_resource=self._build_input_keyword(keyword))
                 result["storage_stats"] = stats
                 # 移除大的数据字段
                 result.pop("posts", None)
@@ -200,15 +202,17 @@ class GoogleTrendsActor(BaseActor):
             await asyncio.sleep(5)
 
             # 点击下载按钮获取数据
-            result = await self._click_download_button(session, f"compare_{'_'.join(keywords)}", download_dir)
+            result = await self._click_download_button(session, f"compare_{'_'.join(keywords)}",
+                                                       download_dir, time_range=time_range, geo=geo)
 
             # 添加比较元数据
             result["keywords"] = keywords
             result["comparison_type"] = "multi_keyword"
 
-            # 保存数据到数据库
+            # 保存数据到数据库：每个输入词都建档，共同产出（多父）
             if result.get("status") == "success" and self.resources:
-                stats = await self._save_data(session)
+                stats = await self._save_data(
+                    session, parent_resource=[self._build_input_keyword(kw) for kw in keywords])
                 result["storage_stats"] = stats
                 # 移除大的数据字段
                 result.pop("posts", None)
@@ -294,8 +298,9 @@ class GoogleTrendsActor(BaseActor):
                     if resource:
                         self.resources.append(resource)
 
-                    # 保存数据
-                    stats = await self._save_data(session)
+                    # 保存数据（查询词建档为父）
+                    stats = await self._save_data(
+                        session, parent_resource=self._build_input_keyword(keyword))
 
                     return {
                         "status": "success",
@@ -313,7 +318,8 @@ class GoogleTrendsActor(BaseActor):
 
             # 保存数据
             if result.get("status") == "success" and self.resources:
-                stats = await self._save_data(session)
+                stats = await self._save_data(
+                    session, parent_resource=self._build_input_keyword(keyword))
                 result["storage_stats"] = stats
 
             return result
@@ -327,7 +333,8 @@ class GoogleTrendsActor(BaseActor):
                 "geo": geo
             }
 
-    async def _click_download_button(self, session, keyword: str, download_dir: Path) -> Dict[str, Any]:
+    async def _click_download_button(self, session, keyword: str, download_dir: Path,
+                                     time_range: str = "today 12-m", geo: str = "") -> Dict[str, Any]:
         """查找并点击所有下载按钮 - 使用 aria-label 定位"""
         # 定义要下载的按钮类型
         download_types = [
@@ -514,7 +521,7 @@ class GoogleTrendsActor(BaseActor):
             logger.info(f"下载的 CSV 文件保存到: {download_dir}")
 
             # 构建资源对象
-            resource = self._build_trend_resource(keyword, "today 12-m", "")
+            resource = self._build_trend_resource(keyword, time_range, geo)
             if resource:
                 self.resources.append(resource)
 
@@ -753,29 +760,57 @@ class GoogleTrendsActor(BaseActor):
 {self._format_queries(rising_queries[:10])}
 """
 
-        # 合并查询作为 hashtags
-        hashtags = []
-        for q in top_queries[:5]:
-            if isinstance(q, dict) and "query" in q:
-                hashtags.append(q["query"])
-        for q in rising_queries[:5]:
-            if isinstance(q, dict) and "query" in q:
-                hashtags.append(q["query"])
+        # 相关查询词不再塞 hashtags（词性内容走关系）：由 _build_related_keyword_resources 建档为 keyword
 
         return Resource(
-            id=f"gt_{keyword}_{time_range}",
-            resource_url=f"https://trends.google.com/explore?q={keyword}&date={time_range}",
+            id=f"gt_{keyword}_{time_range}_{geo or 'worldwide'}",
+            resource_type="keyword_trend",
+            resource_url=f"https://trends.google.com/explore?q={keyword}&date={time_range}"
+                         + (f"&geo={geo}" if geo else ""),
             resource_content=content,
             description=f"Google Trends for: {keyword}",
             resource_platform="Google Trends",
-            resource_platform_url="https://trends.google.com",
             resource_author_name="Google Trends",
             analytics=Analytics(
                 like_count=int(peak_value),
                 view_count=int(avg_value)
             ),
-            hashtags=hashtags
+            conditions={"time_range": time_range, "geo": geo or "worldwide"},
         )
+
+    def _build_input_keyword(self, word: str) -> Resource:
+        """输入建档：查询词本身是 keyword 资源（id 与 suggest/search 同规则，词谱系串联）"""
+        return Resource(
+            id=keyword_id(word),
+            resource_type="keyword",
+            resource_url=f"https://trends.google.com/explore?q={urllib.parse.quote(word)}",
+            resource_content=word,
+            description="趋势查询词",
+            resource_platform="Google Trends",
+            resource_author_name="Google Trends",
+        )
+
+    def _build_related_keyword_resources(self) -> List[Resource]:
+        """trends 的 top/rising 相关查询词 → keyword 资源（进输入词的 output_ids）"""
+        words: Dict[str, int] = {}
+        for key in ("top_queries", "rising_queries"):
+            for q in self.trend_data.get(key, [])[:10]:
+                if isinstance(q, dict) and q.get("query"):
+                    words.setdefault(str(q["query"]).strip(), 0)
+        timestamp = datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
+        return [
+            Resource(
+                id=keyword_id(word),
+                resource_type="keyword",
+                resource_url=f"https://trends.google.com/explore?q={urllib.parse.quote(word)}",
+                resource_content=word,
+                description="相关查询词（trends）",
+                resource_platform="Google Trends",
+                resource_author_name="Google Trends",
+                resource_create_time=timestamp,
+            )
+            for word in words if word
+        ]
 
     def _format_timeline(self, timeline: list) -> str:
         """格式化时间线数据"""
@@ -803,14 +838,16 @@ class GoogleTrendsActor(BaseActor):
         """格式化相关查询（保留用于向后兼容）"""
         return self._format_queries(queries)
 
-    async def _save_data(self, session) -> Dict[str, Any]:
-        """保存收集的数据（即存即落库）"""
+    async def _save_data(self, session, parent_resource=None) -> Dict[str, Any]:
+        """保存收集的数据（即存即落库）：趋势报告 + 相关查询词（keyword）一起入库，
+        全部进输入关键词的 output_ids"""
         if not self.resources:
             logger.warning(f"[_save_data] 没有资源可保存")
             return None
 
         try:
-            stats = await session.save_resources(self.resources)
+            children = self._build_related_keyword_resources() + self.resources
+            stats = await session.save_resources(children, parent_resource=parent_resource)
 
             logger.info(
                 f"[_save_data] 数据已保存: "

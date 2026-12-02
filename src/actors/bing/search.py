@@ -11,12 +11,12 @@ Bing Search Actor - Bing 搜索结果抓取
 import logging
 import asyncio
 import hashlib
-from typing import List, Dict, Any
+from typing import List, Dict, Any, Optional
 from urllib.parse import urlencode, urlparse, parse_qs
 
 from src.actors.base import BaseActor
-from src.models import Resource, Author, Analytics
-from src.page_extract import extract_page_content, page_resources
+from src.models import Resource, Author, Analytics, keyword_id
+from src.page_extract import extract_and_save
 
 logger = logging.getLogger(__name__)
 
@@ -208,28 +208,9 @@ class BingSearchActor(BaseActor):
     # ===== Bing特定Actions =====
 
     async def action_extract_page(self, session, action_params: Dict[str, Any]) -> Dict[str, Any]:
-        """抽取当前已导航页面并落库（title/meta/H2 章节，即存即落库）"""
+        """抽取当前已导航页面并落库（page + page_section，章节进 page 的 output_ids）"""
         max_sections = action_params.get("max_sections", 20)
-
-        result = await extract_page_content(session, max_sections)
-        resources = page_resources(result, self.actor_name)
-
-        stats = None
-        if resources:
-            stats = await session.save_resources(resources)
-
-        logger.info(
-            f"[extract_page] url={result['url']} 章节={len(result.get('sections', []))} "
-            f"saved={stats is not None}"
-        )
-        return {
-            "status": "success",
-            "url": result["url"],
-            "title": result["title"],
-            "meta_description": result["meta_description"],
-            "section_count": len(result.get("sections", [])),
-            "storage_stats": stats,
-        }
+        return await extract_and_save(session, "Bing Search", max_sections=max_sections)
 
     async def action_scroll_and_extract(self, session, action_params: Dict[str, Any]) -> Dict[str, Any]:
         """滚动页面并提取结果并保存到数据库"""
@@ -278,13 +259,15 @@ class BingSearchActor(BaseActor):
 
         logger.info(f"[scroll_and_extract] 提取完成: 结果={len(self.results)}, 相关={len(self.related_searches)}, PAA={len(self.people_also_ask)}")
 
-        # 保存数据到数据库（即存即落库）
+        # 保存数据到数据库（即存即落库）：查询词建档为父，结果进其 output_ids
         stats = None
 
         if self.results or self.related_searches or self.people_also_ask:
             resources = self._results_to_resources()
 
-            stats = await session.save_resources(resources)
+            stats = await session.save_resources(
+                resources, parent_resource=self._query_parent_resource()
+            )
             logger.info(f"[scroll_and_extract] 保存完成: added={stats['added']}, skipped={stats['skipped']}")
 
         return {
@@ -503,19 +486,15 @@ class BingSearchActor(BaseActor):
         """将结果转换为 Resource 格式"""
         resources = []
 
-        # 网页搜索结果
+        # 网页搜索结果（与 google 统一为 search_result，引擎区分靠 platform）
         for result in self.results:
             resource = Resource(
                 id=self._generate_result_id(result.url),
-                resource_type="web_result",
+                resource_type="search_result",
                 resource_url=result.url,
                 resource_content=result.snippet,
                 description=result.title,
                 resource_platform="Bing Search",
-                resource_platform_url=self.current_url,
-                resource_author_name="",
-                resource_author_display_name="",
-                resource_author_url="",
                 analytics=Analytics(
                     view_count=0,
                     like_count=0,
@@ -525,22 +504,18 @@ class BingSearchActor(BaseActor):
             resource.urls = [{"type": "search_result", "rank": result.rank, "url": result.url}]
             resources.append(resource)
 
-        # 相关搜索结果
+        # 相关搜索词：本质是 keyword（与 suggest 词同 id 规则，词谱系串联）
         for related in self.related_searches:
             from urllib.parse import urlencode
             search_url = f"{self.SEARCH_URL}?{urlencode({'q': related.query})}"
 
             resource = Resource(
-                id=f"bs_rs_{hashlib.md5(related.query.encode('utf-8')).hexdigest()[:12]}",
-                resource_type="related_search",
+                id=keyword_id(related.query),
+                resource_type="keyword",
                 resource_url=search_url,
-                resource_content="",
-                description=related.display_text,
+                resource_content=related.query,
+                description="相关搜索词",
                 resource_platform="Bing Search",
-                resource_platform_url=self.current_url,
-                resource_author_name="",
-                resource_author_display_name="",
-                resource_author_url="",
                 analytics=Analytics(
                     view_count=0,
                     like_count=0,
@@ -562,10 +537,6 @@ class BingSearchActor(BaseActor):
                 resource_content="",
                 description=paa.question,
                 resource_platform="Bing Search",
-                resource_platform_url=self.current_url,
-                resource_author_name="",
-                resource_author_display_name="",
-                resource_author_url="",
                 analytics=Analytics(
                     view_count=0,
                     like_count=0,
@@ -576,3 +547,19 @@ class BingSearchActor(BaseActor):
             resources.append(resource)
 
         return resources
+
+    def _query_parent_resource(self) -> Optional[Resource]:
+        """输入建档：当前查询词 → keyword 父资源（id 与 suggest 词同规则）"""
+        query = (self.current_query or "").strip()
+        if not query:
+            return None
+        from urllib.parse import urlencode
+        return Resource(
+            id=keyword_id(query),
+            resource_type="keyword",
+            resource_url=self.current_url or f"{self.SEARCH_URL}?{urlencode({'q': query})}",
+            resource_content=query,
+            description="搜索查询词",
+            resource_platform="Bing Search",
+            resource_author_name="Bing Search",
+        )

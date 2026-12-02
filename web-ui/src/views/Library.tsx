@@ -1,9 +1,10 @@
-// 资源库：平台筛选 + 搜索（防抖）+ 排序 + 分页；行点击进详情 /resources/{pk}
+// 资源库：平台 × 类型双维筛选 + 搜索（防抖）+ 排序 + 分页；行点击进详情 /resources/{pk}
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { api } from "../api/client";
 import { useApi } from "../hooks/useApi";
 import { platformMeta, PLATFORMS } from "../lib/platforms";
+import { typeMeta, metricsFor, RESOURCE_TYPES } from "../lib/resourceTypes";
 import { fmtNum, relTime } from "../lib/format";
 import { Empty, Loading, ErrorState } from "../components/ui";
 import { IconSearch, IconHeart, IconReply, IconEye, IconDatabase, IconExternal } from "../components/icons";
@@ -19,6 +20,7 @@ const SORTS = [
 export function Library() {
   const nav = useNavigate();
   const [platform, setPlatform] = useState("");
+  const [resourceType, setResourceType] = useState("");
   const [qInput, setQInput] = useState("");
   const [q, setQ] = useState("");
   const [sort, setSort] = useState("last_seen");
@@ -30,13 +32,15 @@ export function Library() {
   }, [qInput]);
 
   const page = useApi(
-    () => api.resources({ platform: platform || undefined, q: q || undefined, sort, limit: LIMIT, offset }),
-    [platform, q, sort, offset],
+    () => api.resources({ platform: platform || undefined, resource_type: resourceType || undefined,
+                          q: q || undefined, sort, limit: LIMIT, offset }),
+    [platform, resourceType, q, sort, offset],
   );
   const items = page.data?.items ?? [];
   const total = page.data?.total ?? 0;
 
   const switchPlatform = (p: string) => { setPlatform(p); setOffset(0); };
+  const switchType = (t: string) => { setResourceType(t); setOffset(0); };
 
   return (
     <div className="view-wrap fade-in" data-screen-label="资源库">
@@ -56,6 +60,15 @@ export function Library() {
               <span className="cdot" style={{ background: p.color }}></span>{p.label}
             </button>
           ))}
+        </div>
+        <div className="filterbar" style={{ borderTop: "1px dashed var(--border)", paddingTop: 10 }}>
+          <button className={"chip-toggle" + (resourceType === "" ? " on" : "")} onClick={() => switchType("")}>全部类型</button>
+          {RESOURCE_TYPES.map(t => (
+            <button key={t.id} className={"chip-toggle" + (resourceType === t.id ? " on" : "")}
+              onClick={() => switchType(t.id)}>
+              {t.label}
+            </button>
+          ))}
           <div className="filter-sep"></div>
           <select className="select" value={sort} onChange={e => { setSort(e.target.value); setOffset(0); }}>
             {SORTS.map(s => <option key={s.id} value={s.id}>按{s.label}</option>)}
@@ -71,13 +84,15 @@ export function Library() {
           : !page.data ? <Loading />
           : items.length === 0 ? (
             <Empty icon={<IconDatabase size={26} />}>
-              没有匹配的资源{q || platform ? " · 换个筛选条件试试" : " · 运行一个能力开始采集"}
+              没有匹配的资源{q || platform || resourceType ? " · 换个筛选条件试试" : " · 运行一个能力开始采集"}
             </Empty>
           ) : (
             <>
               <div className="res-list">
                 {items.map(r => {
                   const p = platformMeta(r.platform);
+                  const t = typeMeta(r.resource_type);
+                  const metrics = metricsFor(r.resource_type);
                   const author = r.author?.display_name || r.author?.name;
                   return (
                     <div className="res-row" key={r.pk} onClick={() => nav(`/resources/${r.pk}`)}>
@@ -86,7 +101,7 @@ export function Library() {
                           <span className="pchip tinted" style={{ ["--pc" as string]: p.color }}>
                             <span className="dot" style={{ background: p.color }}></span>{p.label}
                           </span>
-                          <span className="sub">{r.resource_type}</span>
+                          <span className="badge ghost">{t.label}</span>
                           {author && <span className="author">@{author}</span>}
                           <span>·</span>
                           <span>{relTime(r.last_seen_at)}捕获</span>
@@ -100,9 +115,14 @@ export function Library() {
                       </div>
                       <div className="res-side">
                         <div className="res-stats">
-                          {r.analytics?.views > 0 && <span><IconEye size={13} />{fmtNum(r.analytics.views)}</span>}
-                          {r.analytics?.likes > 0 && <span><IconHeart size={13} />{fmtNum(r.analytics.likes)}</span>}
-                          {r.analytics?.replies > 0 && <span><IconReply size={13} />{fmtNum(r.analytics.replies)}</span>}
+                          {/* 词类资源优先展示产出数/评论数（关系①②） */}
+                          {r.output_count > 0 && <span title="产出资源数"><IconReply size={13} />产出 {fmtNum(r.output_count)}</span>}
+                          {r.comment_count > 0 && <span title="评论数"><IconReply size={13} />评论 {fmtNum(r.comment_count)}</span>}
+                          {metrics.map(m => {
+                            const v = r.analytics?.[m.key] ?? 0;
+                            if (v <= 0 && metrics.length > 2) return null;
+                            return <span key={m.key}>{m.key === "views" ? <IconEye size={13} /> : m.key === "likes" ? <IconHeart size={13} /> : <IconReply size={13} />}{m.label} {fmtNum(v)}</span>;
+                          })}
                         </div>
                         <div className="res-time">捕获 {r.capture_count} 次</div>
                         {r.url && (

@@ -70,7 +70,9 @@ src/
 
 ### 数据模型 (`src/models.py`)
 
-`Resource`（含 `platform` slug 与 `Analytics`）、`Comment`、`Author`、`Analytics`（6 项指标）、`Profile`、`DedupConfig`、`AppConfig`。平台 slug：x / reddit / product_hunt / google_trends / google_suggest / google_search / bing。
+`Resource`（`resource_type` 必填枚举 + `platform` slug + `Analytics` + `conditions` + 内存嵌套 `comment_resource`）、`Author`、`Analytics`（6 项指标）、`Profile`、`DedupConfig`、`AppConfig`。平台 slug：x / reddit / product_hunt / google_trends / google_suggest / google_search / bing。
+
+**关系模型（定稿见 `docs/schema-design.md`）**：资源间的全部联系 = 两个正向 id 数组——`output_ids`（输入→输出：词生词、查询→结果、页→章节、推文→回复、楼中楼）与 `comment_ids`（评论也是资源，入主表）。没有关系表、没有 comments 附表。actor 采集时把输入建档为父资源（keyword/page/主推文），调 `session.save_resources(children, parent_resource=父)` 由 storage 维护数组；`keyword_id(词)` 让 suggest/search/trends 的同一个词命中同一行（词谱系跨平台串联）。
 
 ## HTTP API
 
@@ -224,9 +226,9 @@ INFO_SPIDER_WEBUI_PORT=5173           # Vite dev server 端口
 - 优先级：命令行标志（`--server-host/--web-port`）> `.env` > config.yaml > 内置默认
 - 生产站点（`npm run build` 后 FastAPI 托管 dist）只受 SERVER_HOST/PORT 影响
 
-## 去重与增长历史
+## 去重、关系与增长历史
 
-全局 `storage.dedup` 配置：`strategy` 为 `id`（平台资源 ID）/`url`（规范化 URL）/`both`（任一命中）/`none`。命中 → UPDATE（`capture_count+1`、`last_seen_at` 刷新）并向 `analytics_history` 插入一条快照；未命中 → INSERT。`ttl_days` 清理过期快照。
+全局 `storage.dedup` 配置：`strategy` 为 `id`（平台资源 ID）/`url`（规范化 URL）/`both`（任一命中）/`none`。id 匹配三级：(platform, id) → 全局 id（仅 keyword/keyword_trend，词谱系跨平台）→ url_normalized。命中 → UPDATE（`capture_count+1`、`last_seen_at` 刷新，`output_ids`/`comment_ids` **永不覆盖**、只增量追加；tweet→article 允许升级、反向不降级）并向 `analytics_history` 插入一条快照（comment 类型跳过快照）；未命中 → INSERT。`ttl_days` 清理过期快照。反向查询（谁产出我）用 `json_each` 扫描。
 
 ## 远程浏览器
 
@@ -255,6 +257,6 @@ config.yaml
 web-ui/                  # 正式 React 控制台（npm run build → dist/ 由 FastAPI 服务）
 docs/                    # api-design.md（API 设计稿）+ content-taxonomy.md（内容类型与 actor 输入输出现状）+ schema-design.md（数据结构定稿，待实施）+ 各平台 actor 指南
 designs/                 # info-spider-web-ui/（早期 HTML 原型，python3 serve.py 预览）
-data/spider.db           # SQLite（resources/analytics_history/comments/hashtags/action_runs）
+data/spider.db           # SQLite（resources/analytics_history/hashtags/action_runs；评论入 resources 主表）
 logs/                    # 日志（7 天轮转）
 ```

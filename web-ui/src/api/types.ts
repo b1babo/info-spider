@@ -62,13 +62,14 @@ export interface ResourceSummary {
   pk: number;
   id: string;
   platform: string;
-  platform_name: string;
   resource_type: string;
   url: string | null;
   content: string;
   description: string | null;
   author: { name: string; display_name: string | null; url: string | null };
   hashtags: string[];
+  output_count: number; // 关系①：产出资源的数量
+  comment_count: number; // 关系②：评论数量
   created: string | null;
   first_seen_at: string;
   last_seen_at: string;
@@ -87,18 +88,16 @@ export interface AnalyticsSnapshot {
   referenced_count: number;
 }
 
-export interface CommentItem {
-  comment_id: string;
-  author_name: string | null;
-  content: string;
-  like_count: number;
-  created_time: string | null;
-}
-
 export interface ResourceDetail extends ResourceSummary {
   raw: Record<string, unknown>;
   history: AnalyticsSnapshot[];
-  comments: CommentItem[];
+  conditions: Record<string, unknown>; // 生我时的搜索条件
+  output_ids: number[];
+  comment_ids: number[];
+  /** 谱系：父（反查一跳）/ 产出 / 评论（评论也是资源，完整摘要） */
+  parents: ResourceSummary[];
+  outputs: ResourceSummary[];
+  comments: ResourceSummary[];
 }
 
 export interface Paged<T> {

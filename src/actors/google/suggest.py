@@ -14,7 +14,7 @@ from collections import Counter
 from datetime import datetime
 
 from src.actors.base import BaseActor
-from src.models import Resource
+from src.models import Resource, keyword_id
 
 logger = logging.getLogger(__name__)
 
@@ -143,41 +143,54 @@ class GoogleSuggestActor(BaseActor):
             logger.error(f"Error fetching suggestions for '{keyword}': {e}")
             return []
 
-    def _build_keyword_resources(self, keywords: List[str], seed: str = None) -> List[Resource]:
-        """将关键词转换为 Resource 对象（hashtags 携带种子词血缘）"""
-        import hashlib
+    def _build_seed_resource(self, seed: str, conditions: Dict[str, Any] = None) -> Resource:
+        """输入建档：种子词本身也是 keyword 资源（父），建议词 pk 进其 output_ids。
+        id 用统一 kw_<hash(词)> 规则——与 search/trends 的查询词命中同一条，词谱系串联"""
+        from urllib.parse import quote
+        timestamp = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime())
+        return Resource(
+            id=keyword_id(seed),
+            resource_type="keyword",
+            resource_url=f"https://www.google.com/search?q={quote(seed)}",
+            resource_content=seed,
+            description="搜索种子词",
+            resource_platform="Google Suggest",
+            resource_author_name="Google Suggest API",
+            resource_create_time=timestamp,
+            conditions=conditions or {},
+        )
+
+    def _build_keyword_resources(self, keywords: List[str],
+                                 conditions: Dict[str, Any] = None) -> List[Resource]:
+        """将建议词转换为 Resource 对象（血缘不再用 hashtags hack，由父资源的 output_ids 承载）"""
         from urllib.parse import quote
         resources = []
         timestamp = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime())
 
         for keyword in keywords:
-            keyword_hash = hashlib.md5(keyword.encode('utf-8')).hexdigest()[:16]
             resource = Resource(
-                id=f"kw_{keyword_hash}",
+                id=keyword_id(keyword),
                 resource_type="keyword",
                 resource_url=f"https://www.google.com/search?q={quote(keyword)}",
                 resource_content=keyword,
-                description=f"搜索建议 · 种子词「{seed}」" if seed else "搜索建议关键词",
+                description="搜索建议关键词",
                 resource_platform="Google Suggest",
-                resource_platform_url="https://www.google.com",
                 resource_author_name="Google Suggest API",
-                hashtags=[f"seed:{seed}"] if seed else [],
+                hashtags=[],
                 resource_create_time=timestamp,
+                conditions=conditions or {},
             )
             resources.append(resource)
 
         return resources
 
-    async def _save_data(self, session, keywords: List[str], seed: str = None) -> Dict[str, Any]:
-        """保存关键词数据（即存即落库，hashtags 记录种子词）"""
-        if not keywords:
-            return {"storage_stats": None}
+    async def _save_data(self, session, keywords: List[str], seed: str = None,
+                         conditions: Dict[str, Any] = None) -> Dict[str, Any]:
+        """保存关键词数据（即存即落库）：种子词建档为父，建议词进其 output_ids"""
+        children = self._build_keyword_resources(keywords, conditions=conditions)
+        parent = self._build_seed_resource(seed, conditions=conditions) if seed else None
 
-        # 构建 Resource 对象
-        resources = self._build_keyword_resources(keywords, seed=seed)
-
-        # 保存到数据库
-        stats = await session.save_resources(resources)
+        stats = await session.save_resources(children, parent_resource=parent)
 
         logger.info(f"[_save_data] Keywords saved: added={stats['added']}, skipped={stats['skipped']}")
 
@@ -231,8 +244,10 @@ class GoogleSuggestActor(BaseActor):
             "language": language
         }
 
-        # 保存到数据库（血缘：种子词即 keyword 本身）
-        save_result = await self._save_data(session, suggestions, seed=keyword)
+        # 保存到数据库（种子词建档为父，建议词进其 output_ids）
+        save_result = await self._save_data(
+            session, suggestions, seed=keyword, conditions={"language": language}
+        )
 
         return {
             "status": "success",
@@ -324,8 +339,14 @@ class GoogleSuggestActor(BaseActor):
 
         logger.info(f"[expand_keywords] 扩展完成: {len(unique_suggestions)} 个唯一关键词")
 
-        # 保存到数据库（hashtags 记录种子词血缘）
-        save_result = await self._save_data(session, unique_suggestions, seed=seed)
+        # 保存到数据库（种子词建档为父；扩展模式记进 conditions）
+        expand_modes = [m for m, on in (
+            ("alphabet", use_alphabet), ("questions", use_questions),
+            ("modifiers", use_modifiers)) if on]
+        save_result = await self._save_data(
+            session, unique_suggestions, seed=seed,
+            conditions={"language": language, "expand": "+".join(expand_modes)}
+        )
 
         # 导出分析结果
         export_file = await self._export_analysis(session, unique_suggestions)

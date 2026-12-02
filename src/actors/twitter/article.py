@@ -261,7 +261,6 @@ class TwitterArticleActor(BaseActor):
                 resource_content=resource_content,
                 description=preview,
                 resource_platform="X/Twitter",
-                resource_platform_url="https://x.com",
                 resource_author_name=author.author_name,
                 resource_author_display_name=author.author_display_name,
                 resource_author_url=author.author_url,

@@ -1,14 +1,19 @@
 """
-resources 表：全局去重 UPSERT（即存即落库）+ 查询。
+resources 表：全局去重 UPSERT（即存即落库）+ 查询 + 谱系。
 
-去重策略（config.storage.dedup.strategy）：
+关系模型（docs/schema-design.md）：资源间的全部联系 = 两个正向 id 数组
+- output_ids  关系①：本资源产出过的资源 pk（词生词、查询→结果、页→章节、推文→回复、楼中楼）
+- comment_ids 关系②：评论资源的 pk（评论也是资源，直接入主表）
+数组永不覆盖、只增量追加；反向查询（谁产出我）用 json_each 扫描。
+
+去重策略（config.storage.dedup.strategy），三级匹配：
 - none: 总是插入新行
-- id:   (id, platform) 命中即更新
+- id:   (id, platform) → 全局 id（关键词 kw_<hash> 跨平台命中，词谱系串联）
 - url:  url_normalized 命中即更新
 - both: id 或 url 任一命中即更新（默认）
 
-每次命中/插入都会：更新最新互动数据列、capture_count+1（首_capture=1）、
-追加一条 analytics_history 快照、用最新评论/话题标签替换旧值。
+每次命中/插入都会：更新最新互动数据列、capture_count+1（首抓=1）、
+追加一条 analytics_history 快照（comment 类型跳过，以免刷屏）、刷新真标签。
 """
 import json
 import logging
@@ -25,10 +30,12 @@ _ANALYTICS_FIELDS = [
     "share_count", "bookmark_count", "referenced_count",
 ]
 
+# UPDATE 分支可覆盖的列。注意：output_ids / comment_ids 不在列表 ——
+# 数组只通过 _append_ids 增量追加，重复抓取永不覆盖既有关系
 _UPDATABLE_COLUMNS = [
     "resource_type", "resource_url", "url_normalized", "resource_content", "description",
-    "author_id", "author_name", "author_display_name", "author_url",
-    "resource_create_time", "hashtags",
+    "author_name", "author_display_name", "author_url",
+    "resource_create_time", "hashtags", "conditions",
     "view_count", "like_count", "reply_count", "share_count", "bookmark_count", "referenced_count",
     "last_seen_at", "capture_count", "last_session_id", "last_actor", "raw_json",
 ]
@@ -42,12 +49,20 @@ class ResourceStorage:
     # ---------- 写入 ----------
 
     def _match_existing_pk(self, cur, r: Resource, platform: str, url_norm: str) -> Optional[int]:
+        """三级匹配：(platform,id) → 全局 id → url_normalized"""
         strategy = self.dedup.strategy
         if strategy == "none":
             return None
         if strategy in ("id", "both") and r.id:
             row = cur.execute(
                 "SELECT pk FROM resources WHERE id=? AND platform=?", (r.id, platform)
+            ).fetchone()
+            if row:
+                return row["pk"]
+            # 全局 id 兜底：同一关键词在 suggest/search/trends 建档命中同一条
+            row = cur.execute(
+                "SELECT pk FROM resources WHERE id=? AND id != '' AND "
+                "resource_type IN ('keyword','keyword_trend') LIMIT 1", (r.id,)
             ).fetchone()
             if row:
                 return row["pk"]
@@ -71,15 +86,16 @@ class ResourceStorage:
              a.share_count, a.bookmark_count, a.referenced_count)
         )
 
-    def _replace_comments(self, cur, pk: int, r: Resource):
-        cur.execute("DELETE FROM comments WHERE resource_pk=?", (pk,))
-        for c in r.comment_resource:
-            cur.execute(
-                "INSERT OR IGNORE INTO comments (resource_pk, comment_id, author_name, content, "
-                "like_count, created_time, raw_json) VALUES (?,?,?,?,?,?,?)",
-                (pk, c.id, c.resource_author_name, c.resource_content,
-                 c.analytics.like_count, c.resource_create_time, c.model_dump_json())
-            )
+    def _append_ids(self, cur, pk: int, column: str, new_pks: List[int]):
+        """向 output_ids / comment_ids 追加 pk（已含则跳过；数组永不覆盖）"""
+        new_pks = [p for p in new_pks if p]
+        if not new_pks:
+            return
+        row = cur.execute(f"SELECT {column} FROM resources WHERE pk=?", (pk,)).fetchone()
+        existing = json.loads(row[0] or "[]") if row else []
+        merged = existing + [p for p in new_pks if p not in existing]
+        if merged != existing:
+            cur.execute(f"UPDATE resources SET {column}=? WHERE pk=?", (json.dumps(merged), pk))
 
     def _replace_hashtags(self, cur, pk: int, r: Resource):
         cur.execute("DELETE FROM hashtags WHERE resource_pk=?", (pk,))
@@ -98,68 +114,39 @@ class ResourceStorage:
             (f"-{ttl_days} days",)
         )
 
-    def _upsert_sync(self, resources: List[Resource], session_id: str, actor: str) -> Dict[str, Any]:
+    def _upsert_sync(self, resources: List[Resource], session_id: str, actor: str,
+                     parent_resource=None) -> Dict[str, Any]:
+        """写入编排（docs/schema-design.md 第六节）：
+        1. 输入建档（若采集的输入是"内容"）：先 upsert 父资源 → 得父 pk（可多个，如 compare_keywords）
+        2. 产出行逐条 upsert（嵌套评论在 _upsert_one 内递归展开）
+        3. 每个父资源的 output_ids 追加全部产出 pk（已含则跳过）"""
         now = utc_now_iso()
-        added = updated = skipped = 0
+        skipped = 0
+        parents: List[Resource] = []
+        if parent_resource is None:
+            parents = []
+        elif isinstance(parent_resource, list):
+            parents = list(parent_resource)
+        else:
+            parents = [parent_resource]
+
         with self.db.lock:
             cur = self.db.conn.cursor()
             try:
+                counts = {"added": 0, "updated": 0}
+                parent_pks: List[int] = []
+                for p in parents:
+                    parent_pks.append(self._upsert_one(cur, p, session_id, actor, now, counts))
+
+                child_pks: List[int] = []
                 for r in resources:
-                    platform = platform_slug(r.resource_platform)
-                    url_norm = ""
-                    if self.dedup.url_normalize and r.resource_url:
-                        url_norm = normalize_url(r.resource_url) or ""
+                    child_pks.append(self._upsert_one(cur, r, session_id, actor, now, counts))
 
-                    pk = self._match_existing_pk(cur, r, platform, url_norm)
-                    if pk is not None:
-                        # 更新已有资源（最新值覆盖 + capture_count+1）
-                        row = cur.execute(
-                            "SELECT capture_count FROM resources WHERE pk=?", (pk,)
-                        ).fetchone()
-                        sets = ", ".join(f"{c}=?" for c in _UPDATABLE_COLUMNS)
-                        values = [
-                            r.resource_type, r.resource_url, url_norm, r.resource_content, r.description,
-                            "",  # author_id 在 Resource 上没有独立字段（完整作者信息在 raw_json）
-                            r.resource_author_name, r.resource_author_display_name, r.resource_author_url,
-                            r.resource_create_time,
-                            json.dumps(r.hashtags, ensure_ascii=False),
-                            r.analytics.view_count, r.analytics.like_count, r.analytics.reply_count,
-                            r.analytics.share_count, r.analytics.bookmark_count, r.analytics.referenced_count,
-                            now, (row["capture_count"] if row else 0) + 1, session_id, actor,
-                            r.model_dump_json(),
-                        ]
-                        cur.execute(f"UPDATE resources SET {sets} WHERE pk=?", (*values, pk))
-                        self._snapshot(cur, pk, r, now, session_id)
-                        self._replace_comments(cur, pk, r)
-                        self._replace_hashtags(cur, pk, r)
-                        updated += 1
-                    else:
-                        cur.execute(
-                            "INSERT INTO resources (id, platform, platform_name, resource_type, "
-                            "resource_url, url_normalized, resource_content, description, "
-                            "author_id, author_name, author_display_name, author_url, "
-                            "resource_create_time, hashtags, "
-                            "view_count, like_count, reply_count, share_count, bookmark_count, referenced_count, "
-                            "first_seen_at, last_seen_at, capture_count, last_session_id, last_actor, raw_json) "
-                            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                            (
-                                r.id, platform, r.resource_platform, r.resource_type,
-                                r.resource_url, url_norm, r.resource_content, r.description,
-                                "", r.resource_author_name, r.resource_author_display_name, r.resource_author_url,
-                                r.resource_create_time,
-                                json.dumps(r.hashtags, ensure_ascii=False),
-                                r.analytics.view_count, r.analytics.like_count, r.analytics.reply_count,
-                                r.analytics.share_count, r.analytics.bookmark_count, r.analytics.referenced_count,
-                                now, now, 1, session_id, actor,
-                                r.model_dump_json(),
-                            )
-                        )
-                        pk = cur.lastrowid
-                        self._snapshot(cur, pk, r, now, session_id)
-                        self._replace_comments(cur, pk, r)
-                        self._replace_hashtags(cur, pk, r)
-                        added += 1
+                for parent_pk in parent_pks:
+                    self._append_ids(cur, parent_pk, "output_ids",
+                                     [p for p in child_pks if p != parent_pk])
 
+                added, updated = counts["added"], counts["updated"]
                 self._prune_history(cur, self.dedup.ttl_days)
                 self.db.conn.commit()
             except Exception:
@@ -171,12 +158,99 @@ class ResourceStorage:
         logger.info(f"[storage] save_resources: added={added}, updated={updated}, skipped={skipped}")
         return {"total": len(resources), "added": added, "updated": updated, "skipped": skipped}
 
-    async def save_resources(self, resources: List[Resource], session_id: str, actor: str) -> Dict[str, Any]:
-        """落库入口（即存即落库：actor 每次 extract 后调用）"""
+    def _upsert_one(self, cur, r: Resource, session_id: str, actor: str, now: str,
+                    counts: Dict[str, int]) -> int:
+        """单个资源 upsert（含嵌套评论递归展开），返回该资源的 pk；
+        新插入/更新计数累加进 counts（嵌套行也计入）。
+
+        嵌套 comment_resource 先递归展开入库（评论也是资源）：
+        - 本资源自身是 comment → 嵌套的是楼中楼，子 pk 进其 output_ids
+        - 其他类型 → 嵌套的是评论，子 pk 进其 comment_ids"""
+        related_col = "output_ids" if r.resource_type == "comment" else "comment_ids"
+        related_pks = [
+            self._upsert_one(cur, c, session_id, actor, now, counts)
+            for c in (r.comment_resource or [])
+        ]
+
+        platform = platform_slug(r.resource_platform)
+        url_norm = ""
+        if self.dedup.url_normalize and r.resource_url:
+            url_norm = normalize_url(r.resource_url) or ""
+
+        pk = self._match_existing_pk(cur, r, platform, url_norm)
+        if pk is not None:
+            # 更新已有资源（最新值覆盖 + capture_count+1；数组不动）
+            row = cur.execute(
+                "SELECT capture_count, resource_type FROM resources WHERE pk=?", (pk,)
+            ).fetchone()
+            new_type = r.resource_type
+            old_type = row["resource_type"] if row else ""
+            # tweet → article 允许升级覆盖，反向不降级（二者同源，id 相同）
+            if old_type == "article" and new_type == "tweet":
+                new_type = "article"
+            sets = ", ".join(f"{c}=?" for c in _UPDATABLE_COLUMNS)
+            values = [
+                new_type, r.resource_url, url_norm, r.resource_content, r.description,
+                r.resource_author_name, r.resource_author_display_name, r.resource_author_url,
+                r.resource_create_time,
+                json.dumps(r.hashtags, ensure_ascii=False),
+                json.dumps(r.conditions or {}, ensure_ascii=False),
+                r.analytics.view_count, r.analytics.like_count, r.analytics.reply_count,
+                r.analytics.share_count, r.analytics.bookmark_count, r.analytics.referenced_count,
+                now, (row["capture_count"] if row else 0) + 1, session_id, actor,
+                r.model_dump_json(),
+            ]
+            cur.execute(f"UPDATE resources SET {sets} WHERE pk=?", (*values, pk))
+            self._append_ids(cur, pk, related_col, related_pks)
+            self._replace_hashtags(cur, pk, r)
+            if new_type != "comment":
+                self._snapshot(cur, pk, r, now, session_id)
+            counts["updated"] += 1
+            return pk
+
+        related_json = json.dumps(related_pks)
+        cur.execute(
+            "INSERT INTO resources (id, platform, resource_type, "
+            "resource_url, url_normalized, resource_content, description, "
+            "author_name, author_display_name, author_url, "
+            "resource_create_time, hashtags, output_ids, comment_ids, conditions, "
+            "view_count, like_count, reply_count, share_count, bookmark_count, referenced_count, "
+            "first_seen_at, last_seen_at, capture_count, last_session_id, last_actor, raw_json) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                r.id, platform, r.resource_type,
+                r.resource_url, url_norm, r.resource_content, r.description,
+                r.resource_author_name, r.resource_author_display_name, r.resource_author_url,
+                r.resource_create_time,
+                json.dumps(r.hashtags, ensure_ascii=False),
+                related_json if related_col == "output_ids" else "[]",
+                related_json if related_col == "comment_ids" else "[]",
+                json.dumps(r.conditions or {}, ensure_ascii=False),
+                r.analytics.view_count, r.analytics.like_count, r.analytics.reply_count,
+                r.analytics.share_count, r.analytics.bookmark_count, r.analytics.referenced_count,
+                now, now, 1, session_id, actor,
+                r.model_dump_json(),
+            )
+        )
+        pk = cur.lastrowid
+        self._replace_hashtags(cur, pk, r)
+        if r.resource_type != "comment":
+            self._snapshot(cur, pk, r, now, session_id)
+        counts["added"] += 1
+        return pk
+
+    async def save_resources(self, resources: List[Resource], session_id: str, actor: str,
+                             parent_resource=None) -> Dict[str, Any]:
+        """落库入口（即存即落库：actor 每次 extract 后调用）。
+
+        parent_resource：本次采集的输入建档（keyword/page/主推文），单父或父列表——
+        先落库，产出 pk 追加进其 output_ids（词谱系/查询谱系由此串联）。"""
         import asyncio
-        if not resources:
+        if not resources and parent_resource is None:
             return {"total": 0, "added": 0, "updated": 0, "skipped": 0}
-        return await asyncio.to_thread(self._upsert_sync, resources, session_id, actor)
+        return await asyncio.to_thread(
+            self._upsert_sync, resources, session_id, actor, parent_resource
+        )
 
     # ---------- 查询 ----------
 
@@ -185,7 +259,6 @@ class ResourceStorage:
             "pk": row["pk"],
             "id": row["id"],
             "platform": row["platform"],
-            "platform_name": row["platform_name"],
             "resource_type": row["resource_type"],
             "url": row["resource_url"],
             "content": row["resource_content"],
@@ -196,6 +269,8 @@ class ResourceStorage:
                 "url": row["author_url"],
             },
             "hashtags": json.loads(row["hashtags"] or "[]"),
+            "output_count": len(json.loads(row["output_ids"] or "[]")),
+            "comment_count": len(json.loads(row["comment_ids"] or "[]")),
             "created": row["resource_create_time"],
             "first_seen_at": row["first_seen_at"],
             "last_seen_at": row["last_seen_at"],
@@ -206,6 +281,33 @@ class ResourceStorage:
                 "bookmarks": row["bookmark_count"], "references": row["referenced_count"],
             },
         }
+
+    def _summaries_by_pks(self, cur, pks: List[int]) -> List[Dict[str, Any]]:
+        """按给定 pk 顺序取摘要（缺失的跳过）"""
+        if not pks:
+            return []
+        placeholders = ",".join("?" * len(pks))
+        rows = cur.execute(
+            f"SELECT * FROM resources WHERE pk IN ({placeholders})", pks
+        ).fetchall()
+        by_pk = {r["pk"]: r for r in rows}
+        return [self._row_to_summary(by_pk[pk]) for pk in pks if pk in by_pk]
+
+    def _parent_pks(self, cur, pk: int) -> List[int]:
+        """反查一跳：谁的 output_ids / comment_ids 里含有我"""
+        try:
+            rows = cur.execute(
+                "SELECT pk FROM resources WHERE pk IN "
+                "(SELECT r.pk FROM resources r, json_each(r.output_ids) je WHERE je.value=? "
+                " UNION "
+                " SELECT r.pk FROM resources r, json_each(r.comment_ids) je WHERE je.value=?)",
+                (pk, pk),
+            ).fetchall()
+            return [r["pk"] for r in rows]
+        except Exception:
+            # 老版本 SQLite 无 json_each 时退化为空（谱系父块隐藏）
+            logger.warning("[storage] json_each 反查失败（SQLite 版本过低？）")
+            return []
 
     async def query(self, platform: Optional[str] = None, actor: Optional[str] = None,
                     q: Optional[str] = None, sort: str = "last_seen",
@@ -271,16 +373,24 @@ class ResourceStorage:
                 "share_count, bookmark_count, referenced_count "
                 "FROM analytics_history WHERE resource_pk=? ORDER BY captured_at ASC", (pk,)
             ).fetchall()
-            comments = cur.execute(
-                "SELECT comment_id, author_name, content, like_count, created_time "
-                "FROM comments WHERE resource_pk=? ORDER BY id ASC", (pk,)
-            ).fetchall()
+            output_ids = json.loads(row["output_ids"] or "[]")
+            comment_ids = json.loads(row["comment_ids"] or "[]")
+            parent_pks = self._parent_pks(cur, pk)
+            outputs = self._summaries_by_pks(cur, output_ids)
+            comments = self._summaries_by_pks(cur, comment_ids)
+            parents = self._summaries_by_pks(cur, parent_pks)
             cur.close()
 
         detail = self._row_to_summary(row)
         detail["raw"] = json.loads(row["raw_json"])
+        detail["conditions"] = json.loads(row["conditions"] or "{}")
+        detail["output_ids"] = output_ids
+        detail["comment_ids"] = comment_ids
         detail["history"] = [dict(h) for h in history]
-        detail["comments"] = [dict(c) for c in comments]
+        # 谱系区块：父（反查一跳）→ 本资源 → 产出 → 评论
+        detail["parents"] = parents
+        detail["outputs"] = outputs
+        detail["comments"] = comments
         return detail
 
     def daily_sync(self, days: int = 30) -> Dict[str, Any]:

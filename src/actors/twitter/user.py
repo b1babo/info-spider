@@ -585,12 +585,11 @@ class TwitterUserActor(BaseActor):
             urls=urls,
             resource_media=media,
             hashtags=hashtags,
-            resource_type="",
+            resource_type="tweet",
             id=tweet_id,
             resource_url=f"{author.author_url}/status/{tweet_id}",
             resource_content=resource_content,
             resource_platform="X/Twitter",
-            resource_platform_url="https://x.com",
             resource_author_name=author.author_name,
             resource_author_display_name=author.author_display_name,
             resource_author_url=author.author_url,
@@ -601,31 +600,39 @@ class TwitterUserActor(BaseActor):
         return resource
 
     def _extract_original_tweet_data(self, tweet_result) -> Resource:
-        """提取原创推文数据"""
+        """提取原创推文数据（引用推文只记 URL 溯源进 urls，不建嵌套资源）"""
         resource = self._extract_common_tweet_data(tweet_result)
-        resource.resource_type = "original"
+        resource.resource_type = "tweet"
 
         quoted_status_result = tweet_result.get('quoted_status_result', {}).get("result", {})
         if quoted_status_result != {}:
-            reference = self._extract_original_tweet_data(quoted_status_result)
-            resource.reference_resource.append(reference)
+            quoted = self._extract_common_tweet_data(quoted_status_result)
+            resource.urls.append({
+                "type": "quoted_tweet",
+                "url": quoted.resource_url,
+                "author": quoted.resource_author_name,
+            })
 
         return resource
 
     def _extract_share_tweet_data(self, tweet_result) -> Resource:
-        """提取转推推文数据"""
+        """提取转推推文数据（类型统一为 tweet，转推来源记入 urls）"""
         resource = self._extract_common_tweet_data(tweet_result)
-        resource.resource_type = "share"
+        resource.resource_type = "tweet"
 
         retweeted_status_result = tweet_result.get('legacy', {}).get("retweeted_status_result", {}).get("result", {})
         if retweeted_status_result != {}:
-            shared_tweet = self._extract_original_tweet_data(retweeted_status_result)
-            resource.share_resource.append(shared_tweet)
+            shared_tweet = self._extract_common_tweet_data(retweeted_status_result)
+            resource.urls.append({
+                "type": "retweeted_tweet",
+                "url": shared_tweet.resource_url,
+                "author": shared_tweet.resource_author_name,
+            })
 
         return resource
 
     def _extract_conversation_tweet_data(self, conversation_data) -> Resource:
-        """提取对话推文数据"""
+        """提取对话推文数据（线程前文记入 urls）"""
         tweets = []
         for conversation_item in conversation_data:
             tweet_result = jmespath.search('item.itemContent.tweet_results.result', conversation_item)
@@ -637,8 +644,13 @@ class TwitterUserActor(BaseActor):
             tweets.append(tweet)
 
         resource: Resource = tweets[-1]
-        resource.resource_type = "conversation"
-        resource.conversation_resource = tweets[0:-1]
+        resource.resource_type = "tweet"
+        for prev in tweets[0:-1]:
+            resource.urls.append({
+                "type": "conversation_thread",
+                "url": prev.resource_url,
+                "author": prev.resource_author_name,
+            })
         return resource
 
     def _extract_user_result(self, user_result) -> Author:
@@ -739,7 +751,6 @@ class TwitterUserActor(BaseActor):
                 resource_content=resource_content,
                 description=preview,
                 resource_platform="X/Twitter",
-                resource_platform_url="https://x.com",
                 resource_author_name=author.author_name,
                 resource_author_display_name=author.author_display_name,
                 resource_author_url=author.author_url,

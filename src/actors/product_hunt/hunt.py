@@ -193,7 +193,6 @@ class ProductHuntActor(BaseActor):
                     resource_author_name=comment.get("userId", ""),
                     resource_type="comment",
                     resource_platform="Product Hunt",
-                    resource_platform_url="https://www.producthunt.com",
                 )
                 comments.append(c)
 
@@ -211,8 +210,8 @@ class ProductHuntActor(BaseActor):
                 resource_content=resource_content,
                 hashtags=topics,
                 resource_author_name=product.get("userId", ""),
+                resource_type="product",
                 resource_platform="Product Hunt",
-                resource_platform_url="https://www.producthunt.com",
                 analytics=Analytics(
                     like_count=product.get('votesCount', 0),
                     reply_count=product.get('commentsCount', 0)

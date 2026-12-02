@@ -17,6 +17,25 @@ from src.utils import HumanUtils
 logger = logging.getLogger(__name__)
 
 
+def _parse_metric(text: str) -> int:
+    """解析 X 界面计数文本（支持 K/M/B 单位与千分位逗号）"""
+    import re
+    numbers = re.findall(r'[\d.]+[KMB]?', (text or "").strip())
+    if not numbers:
+        return 0
+    num_str = numbers[0].upper()
+    try:
+        if 'K' in num_str:
+            return int(float(num_str.replace('K', '')) * 1000)
+        if 'M' in num_str:
+            return int(float(num_str.replace('M', '')) * 1000000)
+        if 'B' in num_str:
+            return int(float(num_str.replace('B', '')) * 1000000000)
+        return int(float(num_str))
+    except ValueError:
+        return 0
+
+
 class TwitterTweetActor(BaseActor):
     """Twitter/X 单条推文 Actor"""
 
@@ -45,6 +64,7 @@ class TwitterTweetActor(BaseActor):
 
         # 初始化内部状态
         self.resources: List[Resource] = []
+        self.reply_resources: List[Resource] = []  # 回复推文（visit 时以主推文为父入库）
         self.detected_type: Optional[str] = None  # 'tweet' 或 'article'
 
     async def action_visit(self, session, action_params: Dict[str, Any]) -> Dict[str, Any]:
@@ -64,6 +84,7 @@ class TwitterTweetActor(BaseActor):
         try:
             # 重置状态
             self.resources = []
+            self.reply_resources: List[Resource] = []
             self.detected_type = None
 
             # 1. 启用响应拦截进行类型检测
@@ -87,10 +108,10 @@ class TwitterTweetActor(BaseActor):
                 logger.info(f"[TwitterTweetActor] Detected as TWEET, using tweet extraction")
                 result = await self._extract_tweet(session, tweet_url, extract_replies, max_replies)
 
-            # 4. 保存数据并返回结果（即存即落库）
-            storage_stats = None
-            if self.resources:
-                storage_stats = await session.save_resources(self.resources)
+            # 4. 保存数据并返回结果（即存即落库）：回复以主推文为父入库
+            storage_stats = await self._persist(session)
+            self.reply_resources = []  # 已落库，cleanup 不再重复
+            if storage_stats:
                 logger.info(f"[TwitterTweetActor] 保存完成: added={storage_stats['added']}, updated={storage_stats['updated']}")
 
             # 添加保存信息到结果中
@@ -155,10 +176,11 @@ class TwitterTweetActor(BaseActor):
             if tweet_data:
                 self.resources.append(tweet_data)
 
-                # 提取回复
-                replies = []
+                # 提取回复（真正入库：type=tweet，pk 进主推文 output_ids）
+                replies: List[Resource] = []
                 if extract_replies:
                     replies = await self._extract_replies_from_page(session, max_replies)
+                self.reply_resources = replies
 
                 return {
                     "status": "success",
@@ -174,7 +196,14 @@ class TwitterTweetActor(BaseActor):
                         "created_at": tweet_data.resource_create_time
                     },
                     "replies_count": len(replies),
-                    "replies": replies[:5]  # 只返回前5条作为预览
+                    "replies": [  # 只返回前5条作为预览（全量已入库）
+                        {
+                            "author": r.resource_author_name or r.resource_author_display_name,
+                            "content": (r.resource_content or "")[:200],
+                            "url": r.resource_url,
+                        }
+                        for r in replies[:5]
+                    ]
                 }
             else:
                 return {
@@ -342,7 +371,6 @@ class TwitterTweetActor(BaseActor):
                 resource_author_display_name=author_display_name,
                 resource_author_url=author_url,
                 resource_platform="X/Twitter",
-                resource_platform_url="https://x.com",
                 resource_type="tweet",
                 resource_create_time=create_time,
                 analytics=analytics,
@@ -489,7 +517,6 @@ class TwitterTweetActor(BaseActor):
                 resource_content=resource_content,
                 description=preview,
                 resource_platform="X/Twitter",
-                resource_platform_url="https://x.com",
                 resource_author_name=author_info.get('author_name', ''),
                 resource_author_display_name=author_info.get('author_display_name', ''),
                 resource_author_url=author_info.get('author_url', ''),
@@ -617,17 +644,7 @@ class TwitterTweetActor(BaseActor):
                 # 文章可能显示阅读量
                 view_elem = await session.page.query_selector('[data-testid="view"] span')
                 if view_elem:
-                    text = await view_elem.inner_text()
-                    import re
-                    numbers = re.findall(r'[\d.]+[KMB]?', text)
-                    if numbers:
-                        num_str = numbers[0].upper()
-                        if 'K' in num_str:
-                            analytics.view_count = int(float(num_str.replace('K', '')) * 1000)
-                        elif 'M' in num_str:
-                            analytics.view_count = int(float(num_str.replace('M', '')) * 1000000)
-                        else:
-                            analytics.view_count = int(float(num_str))
+                    analytics.view_count = _parse_metric(await view_elem.inner_text())
             except:
                 pass
 
@@ -642,7 +659,6 @@ class TwitterTweetActor(BaseActor):
                 resource_author_display_name=author_display_name,
                 resource_author_url=author_url,
                 resource_platform="X/Twitter",
-                resource_platform_url="https://x.com",
                 resource_type="article",
                 resource_create_time=create_time,
                 analytics=analytics,
@@ -655,50 +671,88 @@ class TwitterTweetActor(BaseActor):
             logger.error(f"[TwitterTweetActor] Error extracting article from page: {e}")
             return None
 
-    async def _extract_replies_from_page(self, session, max_replies: int) -> List[Dict[str, Any]]:
-        """从页面提取回复"""
-        replies = []
+    async def _extract_replies_from_page(self, session, max_replies: int) -> List[Resource]:
+        """从页面提取回复推文，转为完整 tweet 资源（进主推文的 output_ids）"""
+        reply_resources: List[Resource] = []
+        seen_ids = set()
 
         try:
-            # 查找回复元素
-            reply_selectors = [
-                '[data-testid="reply"]',
-                '[role="article"]',
-            ]
-
             # 滚动加载更多回复
             for _ in range(2):
                 await HumanUtils.smart_scroll(session.page, 1, 1)
                 await asyncio.sleep(1)
 
-            # 尝试提取回复
             reply_elements = await session.page.query_selector_all('[data-testid="tweet"]')
 
             # 跳过第一条（那是原推文）
-            for i, elem in enumerate(reply_elements[1:max_replies+1]):
+            for elem in reply_elements[1:max_replies + 1]:
                 try:
-                    text = await elem.inner_text()
-                    replies.append({
-                        "index": i,
-                        "content": text[:500],
-                        "full_extract": False
-                    })
-                except:
+                    data = await elem.evaluate("""el => {
+                      const txt = (sel) => { const n = el.querySelector(sel); return n ? n.innerText.trim() : ''; };
+                      const t = el.querySelector('time');
+                      const a = t ? t.closest('a') : null;
+                      const authorA = el.querySelector('[data-testid="User-Name"] a[href]');
+                      return {
+                        url: a ? a.href : '',
+                        time: t ? t.getAttribute('datetime') : '',
+                        content: txt('[data-testid="tweetText"]'),
+                        author_href: authorA ? authorA.getAttribute('href') : '',
+                        author_display: txt('[data-testid="User-Name"] span span'),
+                        reply: txt('[data-testid="reply"] span'),
+                        retweet: txt('[data-testid="retweet"] span'),
+                        like: txt('[data-testid="like"] span')
+                      };
+                    }""")
+                except Exception:
                     continue
+
+                if not data or not data.get("url"):
+                    continue  # 无永久链接（广告/推荐卡）跳过
+                reply_id = data["url"].rstrip('/').split('/')[-1]
+                if reply_id in seen_ids:
+                    continue
+                seen_ids.add(reply_id)
+
+                reply_resources.append(Resource(
+                    id=reply_id,
+                    resource_type="tweet",
+                    resource_url=data["url"],
+                    resource_content=(data.get("content") or "")[:1000],
+                    resource_author_name=(data.get("author_href") or "").lstrip('/').lstrip('@'),
+                    resource_author_display_name=data.get("author_display", ""),
+                    resource_author_url=f"https://x.com{data['author_href']}" if data.get("author_href") else "",
+                    resource_platform="X/Twitter",
+                    resource_create_time=data.get("time", ""),
+                    analytics=Analytics(
+                        reply_count=_parse_metric(data.get("reply")),
+                        share_count=_parse_metric(data.get("retweet")),
+                        like_count=_parse_metric(data.get("like")),
+                    ),
+                ))
 
         except Exception as e:
             logger.error(f"[TwitterTweetActor] Error extracting replies: {e}")
 
-        return replies
+        return reply_resources
 
     # ===== 生命周期 =====
+
+    async def _persist(self, session) -> Optional[Dict[str, Any]]:
+        """落库：有回复时主推文建档为父，回复推文进其 output_ids"""
+        reply_res = self.reply_resources
+        if not self.resources and not reply_res:
+            return None
+        if reply_res and self.resources:
+            return await session.save_resources(reply_res, parent_resource=self.resources[0])
+        if reply_res:
+            return await session.save_resources(reply_res)
+        return await session.save_resources(self.resources)
 
     async def cleanup(self, session) -> Dict[str, Any]:
         """会话收尾：保存数据（页面/连接由 SessionManager 释放）"""
         # 保存数据（即存即落库）
-        storage_stats = None
-        if self.resources:
-            storage_stats = await session.save_resources(self.resources)
+        storage_stats = await self._persist(session)
+        if storage_stats:
             logger.info(f"[TwitterTweetActor] 保存完成: added={storage_stats['added']}, updated={storage_stats['updated']}")
 
         return {

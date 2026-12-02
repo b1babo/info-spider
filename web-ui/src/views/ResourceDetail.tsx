@@ -1,12 +1,14 @@
-// 资源详情：内容 + 指标 + 增长历史（analytics_history）+ 评论 + 原始 JSON
+// 资源详情：谱系（父 → 本资源 → 产出 → 评论）+ 指标 + 增长历史 + 原始 JSON
 import { Link, useParams } from "react-router-dom";
 import { api } from "../api/client";
 import { useApi } from "../hooks/useApi";
 import { platformMeta } from "../lib/platforms";
+import { typeMeta, metricsFor } from "../lib/resourceTypes";
 import { fmtNum, fmtDate, fmtTime } from "../lib/format";
 import { Loading, ErrorState, Empty, CopyButton } from "../components/ui";
 import { Sparkline } from "../components/charts";
 import { IconBack, IconExternal, IconEye, IconHeart, IconReply, IconShare, IconBookmark, IconWeb } from "../components/icons";
+import type { ResourceSummary } from "../api/types";
 
 function MetricCell({ label, value }: { label: string; value: number }) {
   return (
@@ -14,6 +16,21 @@ function MetricCell({ label, value }: { label: string; value: number }) {
       <div className="eng-label">{label}</div>
       <div className="eng-value">{fmtNum(value)}</div>
     </div>
+  );
+}
+
+/** 谱系区块里的可跳转资源行 */
+function LineageRow({ r }: { r: ResourceSummary }) {
+  const p = platformMeta(r.platform);
+  const t = typeMeta(r.resource_type);
+  const text = (r.content || r.description || `#${r.pk}`).slice(0, 90);
+  return (
+    <Link to={`/resources/${r.pk}`} className="lineage-row">
+      <span className="dot" style={{ background: p.color }}></span>
+      <span className="badge ghost">{t.label}</span>
+      <span className="lr-content">{text}</span>
+      {r.author?.name && <span className="sub">@{r.author.name}</span>}
+    </Link>
   );
 }
 
@@ -33,11 +50,12 @@ export function ResourceDetail() {
 
   const r = page.data;
   const p = platformMeta(r.platform);
+  const t = typeMeta(r.resource_type);
+  const metrics = metricsFor(r.resource_type);
   const author = r.author?.display_name || r.author?.name;
   const likesSeries = (r.history ?? []).slice().reverse().map(h => h.like_count);
-  // keyword 类型（如 Google Suggest）：无指标/评论，hashtags 里的 seed:xxx 是种子词血缘
-  const isKeyword = r.resource_type === "keyword";
-  const seed = r.hashtags?.find(h => h.startsWith("seed:"))?.slice(5) ?? null;
+  const conditions = Object.entries(r.conditions ?? {});
+  const hasHistory = (r.history?.length ?? 0) > 0;
 
   return (
     <div className="view-wrap fade-in" data-screen-label="资源详情">
@@ -49,7 +67,7 @@ export function ResourceDetail() {
           <span className="pchip tinted" style={{ ["--pc" as string]: p.color }}>
             <span className="dot" style={{ background: p.color }}></span>{p.label}
           </span>
-          <span className="badge ghost">{r.resource_type}</span>
+          <span className="badge ghost">{t.label}</span>
         </div>
         <div className="topbar-actions mono" style={{ fontSize: 12, color: "var(--text-3)" }}>
           #{r.pk} <CopyButton text={String(r.pk)} doneMsg="已复制 pk" />
@@ -63,26 +81,51 @@ export function ResourceDetail() {
               {(author ?? "?").slice(0, 1).toUpperCase()}
             </div>
             <div>
-              <div className="author-name">{author ?? "未知作者"}</div>
+              <div className="author-name">{author ?? `${t.label} · ${p.label}`}</div>
               {r.author?.name && <div className="author-handle mono">@{r.author.name}</div>}
             </div>
           </div>
           <div className="detail-content">{r.content || r.description || "（无文本内容）"}</div>
 
-          {isKeyword && seed && (
-            <div className="detail-sec">
-              <div className="sec-label">种子词血缘</div>
-              <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-                <span className="tag" style={{ fontSize: 12.5, padding: "3px 10px" }}>种子：{seed}</span>
-                <Link to={`/resources?q=${encodeURIComponent(seed)}`} className="card-hint" style={{ color: "var(--accent)" }}>
-                  在资源库中搜索该种子 →
-                </Link>
+          {/* —— 谱系区块：父（反查一跳）→ 本资源 → 产出（output_ids）→ 评论（comment_ids）—— */}
+          <div className="detail-sec">
+            <div className="sec-label">谱系 · 产出的资源 {r.outputs?.length ?? 0} 条</div>
+            {(r.parents?.length ?? 0) > 0 && (
+              <div className="lineage-block">
+                <div className="lineage-title">← 由以下资源产出（父）</div>
+                {r.parents.map(pr => <LineageRow key={pr.pk} r={pr} />)}
               </div>
-              {r.description && <div className="card-hint" style={{ marginTop: 6 }}>{r.description}</div>}
+            )}
+            {(r.outputs?.length ?? 0) > 0 && (
+              <div className="lineage-block">
+                <div className="lineage-title">↓ 产出（output_ids）</div>
+                {r.outputs.map(or => <LineageRow key={or.pk} r={or} />)}
+                {(r.outputs?.length ?? 0) >= 50 && <div className="card-hint">仅显示前 50 条</div>}
+              </div>
+            )}
+            {(r.parents?.length ?? 0) === 0 && (r.outputs?.length ?? 0) === 0 && (
+              <Empty>暂无关联资源（输入只是导航地址时不建档）</Empty>
+            )}
+          </div>
+
+          {(r.comments?.length ?? 0) > 0 && (
+            <div className="detail-sec">
+              <div className="sec-label">评论（comment_ids）· {r.comments.length} 条</div>
+              {r.comments.slice(0, 50).map(c => (
+                <Link to={`/resources/${c.pk}`} key={c.pk} className="comment lineage-comment">
+                  <div className="comment-head">
+                    <span className="comment-author">{c.author?.display_name || c.author?.name || "匿名"}</span>
+                    {(c.analytics?.likes ?? 0) > 0 && <span className="sub" style={{ display: "inline-flex", alignItems: "center", gap: 3 }}><IconHeart size={11} />{fmtNum(c.analytics.likes)}</span>}
+                    {c.created && <span className="comment-time">{fmtDate(c.created)}</span>}
+                  </div>
+                  <div className="comment-body">{c.content}</div>
+                </Link>
+              ))}
+              {r.comments.length >= 50 && <div className="card-hint">仅显示前 50 条</div>}
             </div>
           )}
 
-          {r.hashtags?.length > 0 && !(isKeyword && r.hashtags.every(h => h.startsWith("seed:"))) && (
+          {r.hashtags?.length > 0 && (
             <div className="detail-sec">
               <div className="sec-label">话题标签</div>
               <div className="res-tags" style={{ marginTop: 0 }}>
@@ -91,30 +134,25 @@ export function ResourceDetail() {
             </div>
           )}
 
-          {!isKeyword && (
+          {metrics.length > 0 && (
             <div className="detail-sec">
               <div className="sec-label">数据指标</div>
               <div className="eng-grid" style={{ marginTop: 0 }}>
-                <MetricCell label="浏览" value={r.analytics?.views ?? 0} />
-                <MetricCell label="点赞" value={r.analytics?.likes ?? 0} />
-                <MetricCell label="回复" value={r.analytics?.replies ?? 0} />
-                <MetricCell label="分享" value={r.analytics?.shares ?? 0} />
-                <MetricCell label="收藏" value={r.analytics?.bookmarks ?? 0} />
-                <MetricCell label="引用" value={r.analytics?.references ?? 0} />
+                {metrics.map(m => <MetricCell key={m.key} label={m.label} value={r.analytics?.[m.key] ?? 0} />)}
               </div>
             </div>
           )}
 
-          {!isKeyword && (
+          {metrics.length > 0 && (
             <div className="detail-sec">
               <div className="sec-label">增长历史 · 共 {r.history?.length ?? 0} 次快照（捕获 {r.capture_count} 次）</div>
-            {r.history?.length > 1 && (
+            {hasHistory && (r.history?.length ?? 0) > 1 && (
               <div style={{ margin: "4px 0 10px", display: "flex", alignItems: "center", gap: 10 }}>
                 <span className="card-hint">点赞走势</span>
                 <Sparkline data={likesSeries} color="var(--accent)" w={220} h={36} />
               </div>
             )}
-            {r.history?.length > 0 ? (
+            {hasHistory ? (
               <div className="tbl-wrap">
                 <table className="tbl compact">
                   <thead>
@@ -143,22 +181,6 @@ export function ResourceDetail() {
             </div>
           )}
 
-          {!isKeyword && (
-            <div className="detail-sec">
-              <div className="sec-label">评论 · {r.comments?.length ?? 0} 条</div>
-              {r.comments?.length > 0 ? r.comments.map(c => (
-                <div className="comment" key={c.comment_id}>
-                  <div className="comment-head">
-                    <span className="comment-author">{c.author_name ?? "匿名"}</span>
-                    {c.like_count > 0 && <span className="sub" style={{ display: "inline-flex", alignItems: "center", gap: 3 }}><IconHeart size={11} />{fmtNum(c.like_count)}</span>}
-                    {c.created_time && <span className="comment-time">{c.created_time}</span>}
-                  </div>
-                  <div className="comment-body">{c.content}</div>
-                </div>
-              )) : <Empty>没有抓取到评论</Empty>}
-            </div>
-          )}
-
           <div className="detail-sec">
             <div className="sec-label">原始数据（raw JSON）</div>
             <details>
@@ -174,16 +196,29 @@ export function ResourceDetail() {
           <div className="card rail-card">
             <div className="sec-label">资源信息</div>
             <div className="meta-list">
-              <div className="meta-row"><span className="meta-k">平台 ID</span><span className="meta-v mono">{r.id}</span></div>
+              <div className="meta-row"><span className="meta-k">平台 ID</span><span className="meta-v mono">{r.id || "—"}</span></div>
               <div className="meta-row"><span className="meta-k">库内 pk</span><span className="meta-v mono">#{r.pk}</span></div>
-              <div className="meta-row"><span className="meta-k">类型</span><span className="meta-v">{r.resource_type}</span></div>
+              <div className="meta-row"><span className="meta-k">类型</span><span className="meta-v">{t.label} <span className="sub mono">({r.resource_type})</span></span></div>
               <div className="meta-row"><span className="meta-k">发布时间</span><span className="meta-v">{r.created ? `${fmtDate(r.created)} ${fmtTime(r.created)}` : "—"}</span></div>
               <div className="meta-row"><span className="meta-k">首次捕获</span><span className="meta-v">{fmtDate(r.first_seen_at)}</span></div>
               <div className="meta-row"><span className="meta-k">最近捕获</span><span className="meta-v">{fmtDate(r.last_seen_at)}</span></div>
               <div className="meta-row"><span className="meta-k">捕获次数</span><span className="meta-v num">{r.capture_count}</span></div>
-              {seed && <div className="meta-row"><span className="meta-k">种子词</span><span className="meta-v">{seed}</span></div>}
+              <div className="meta-row"><span className="meta-k">产出 / 评论</span><span className="meta-v num">{r.output_count ?? 0} / {r.comment_count ?? 0}</span></div>
             </div>
           </div>
+          {conditions.length > 0 && (
+            <div className="card rail-card">
+              <div className="sec-label">采集条件（conditions）</div>
+              <div className="meta-list">
+                {conditions.map(([k, v]) => (
+                  <div className="meta-row" key={k}>
+                    <span className="meta-k">{k}</span>
+                    <span className="meta-v">{typeof v === "string" ? v : JSON.stringify(v)}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
           {r.url && (
             <div className="card rail-card">
               <div className="sec-label">原文链接</div>
@@ -193,17 +228,19 @@ export function ResourceDetail() {
               </a>
             </div>
           )}
-          {!isKeyword && (
+          {metrics.length > 0 && (
             <div className="card rail-card">
               <div className="sec-label">指标一览</div>
-            <div className="res-stats" style={{ flexDirection: "column", alignItems: "flex-start", gap: 8 }}>
-              <span><IconEye size={13} /> 浏览 {fmtNum(r.analytics?.views ?? 0)}</span>
-              <span><IconHeart size={13} /> 点赞 {fmtNum(r.analytics?.likes ?? 0)}</span>
-              <span><IconReply size={13} /> 回复 {fmtNum(r.analytics?.replies ?? 0)}</span>
-              <span><IconShare size={13} /> 分享 {fmtNum(r.analytics?.shares ?? 0)}</span>
-              <span><IconBookmark size={13} /> 收藏 {fmtNum(r.analytics?.bookmarks ?? 0)}</span>
-              <span><IconWeb size={13} /> 引用 {fmtNum(r.analytics?.references ?? 0)}</span>
-            </div>
+              <div className="res-stats" style={{ flexDirection: "column", alignItems: "flex-start", gap: 8 }}>
+                {metrics.map(m => (
+                  <span key={m.key}>
+                    {m.key === "views" ? <IconEye size={13} /> : m.key === "likes" ? <IconHeart size={13} />
+                      : m.key === "replies" ? <IconReply size={13} /> : m.key === "shares" ? <IconShare size={13} />
+                      : m.key === "bookmarks" ? <IconBookmark size={13} /> : <IconWeb size={13} />}
+                    {" "}{m.label} {fmtNum(r.analytics?.[m.key] ?? 0)}
+                  </span>
+                ))}
+              </div>
             </div>
           )}
         </div>
