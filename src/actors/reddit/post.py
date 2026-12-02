@@ -41,6 +41,7 @@ class RedditPostActor(BaseActor):
 
         # 初始化内部状态
         self.resources: List[Resource] = []
+        self._seen_comment_ids: set = set()  # 单帖评论去重（懒加载重复节点）
 
     async def action_visit(self, session, action_params: Dict[str, Any]) -> Dict[str, Any]:
         """访问单个Reddit帖子并提取内容"""
@@ -251,7 +252,19 @@ class RedditPostActor(BaseActor):
                 await asyncio.sleep(1)
 
             # 查找评论元素 - 使用与 RedditCommunityActor 相同的选择器
+            self._seen_comment_ids = set()
             comment_elements = await session.page.query_selector_all('shreddit-comment')
+
+            # querySelectorAll 会把嵌套回复也当顶层抓一遍；只留非嵌套的
+            top_level = []
+            for el in comment_elements:
+                try:
+                    nested = await el.evaluate("el => !!(el.parentElement && el.parentElement.closest('shreddit-comment'))")
+                except Exception:
+                    nested = False
+                if not nested:
+                    top_level.append(el)
+            comment_elements = top_level
 
             logger.info(f"[RedditPostActor] Found {len(comment_elements)} comment elements")
 
@@ -287,6 +300,10 @@ class RedditPostActor(BaseActor):
         try:
             # 使用与 RedditCommunityActor 相同的属性提取方式
             c_id = await comment_elem.get_attribute("id") or await comment_elem.get_attribute("thingid") or ""
+            # 无 id 无法可靠去重（url 是作者主页会撞行），重复 id 是懒加载重复节点
+            if not c_id or c_id in self._seen_comment_ids:
+                return None
+            self._seen_comment_ids.add(c_id)
             c_author = await comment_elem.get_attribute("author") or ""
             c_score = await comment_elem.get_attribute("score") or "0"
 

@@ -20,7 +20,7 @@
 | `product` | 产品 | 内容类 | product_hunt | PH 产品 id | like=votes、reply=评论数 |
 | `comment` | 评论 | 内容类 | reddit ×2、product_hunt（嵌套展开） | 平台评论 id | like=赞；**不写 analytics_history 快照** |
 | `search_result` | 搜索结果 | 搜索/抽取类 | google + bing（统一） | `<hash(url)>` | 全 0；rank 在 raw_json 的 urls 里 |
-| `people_also_ask` | 相关问题 | 搜索/抽取类 | google + bing | `gs_paa_/bs_paa_<hash>` | 全 0 |
+| `people_also_ask` | 相关问题 | 搜索/抽取类 | google_search 独有（bing 的相关问题区块解析为 keyword 相关搜索；bing 的 PAA 手风琴 stub 未实现，且该区块在当前环境加载失败） | `gs_paa_<hash>` | 全 0 |
 | `shopping_result` | 购物建议 | 搜索/抽取类 | google_search 独有 | `gs_rp_<hash>` | 全 0 |
 | `page` | 页面 | 搜索/抽取类 | google/bing extract_page | `pg_<md5(url)[:12]>` | 全 0 |
 | `page_section` | 页面章节 | 搜索/抽取类 | 同上 | `pg_<base>_<rank>` | 全 0；挂在 page 的 output_ids |
@@ -64,7 +64,7 @@ run 时 URL = 搜索结果页；从 URL 提取查询词建档。
 
 | action | 输入建档 | 产出 |
 |---|---|---|
-| `scroll_and_extract` | ✅ keyword（查询词） | search_result + keyword（相关搜索）+ people_also_ask +（google）shopping_result |
+| `scroll_and_extract` | ✅ keyword（查询词） | search_result + keyword（相关搜索）+ people_also_ask +（google）shopping_result（购物包按出口地区出现与否） |
 | `extract_page` | ✅ page（输入即内容） | page_section ×N |
 
 ### 4. google_trends_actor `[browser]` — 趋势

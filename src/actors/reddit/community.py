@@ -42,6 +42,7 @@ class RedditCommunityActor(BaseActor):
 
         # 状态变量
         self.resources: List[Resource] = []
+        self._seen_comment_ids: set = set()  # 单棵帖子树的评论去重（懒加载重复节点）
         self.processed_ids = set()
 
     # ===== 生命周期 =====
@@ -284,8 +285,25 @@ class RedditCommunityActor(BaseActor):
         parsed_comments = []
 
         try:
+            if current_depth == 1:
+                # 每棵帖子树共用一个已解析 id 集合（Reddit 懒加载会出现同 id 重复 DOM 节点）
+                self._seen_comment_ids = set()
+
             # 查找评论 - 统一使用 query_selector_all
             comment_elems = await page.query_selector_all('shreddit-comment')
+
+            if current_depth == 1:
+                # shreddit-comment 在 DOM 里嵌套：querySelectorAll 会把回复也当顶层
+                # 抓一遍 → 同一评论既进父的树又单独入库。顶层只留父元素无 shreddit-comment 的
+                top_level = []
+                for el in comment_elems:
+                    try:
+                        nested = await el.evaluate("el => !!(el.parentElement && el.parentElement.closest('shreddit-comment'))")
+                    except Exception:
+                        nested = False
+                    if not nested:
+                        top_level.append(el)
+                comment_elems = top_level
 
             if len(comment_elems) > max_per_level:
                 comment_elems = comment_elems[:max_per_level]
@@ -310,6 +328,10 @@ class RedditCommunityActor(BaseActor):
 
         try:
             c_id = await comment_elem.get_attribute("id") or await comment_elem.get_attribute("thingid") or ""
+            # 无 id 无法可靠去重（url 是作者主页会撞行），重复 id 是懒加载重复节点
+            if not c_id or c_id in self._seen_comment_ids:
+                return None
+            self._seen_comment_ids.add(c_id)
             c_author = await comment_elem.get_attribute("author") or ""
             c_score = await comment_elem.get_attribute("score") or "0"
 

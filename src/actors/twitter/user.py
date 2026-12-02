@@ -102,6 +102,10 @@ class TwitterUserActor(BaseActor):
             clean_url = url
 
         logger.info(f"[init] 导航到用户主页: {clean_url}")
+        # 必须在导航前注册响应拦截：X 首屏时间线（UserOriginalsTimeline）在 goto
+        # 期间就返回，事后注册会错过首发响应；后续滚动不触底就不会有新请求
+        if not self._response_handler_registered:
+            await self.action_intercept_response(session, {"enable": True})
         await session.page.goto(clean_url)
         await asyncio.sleep(3)
 
@@ -258,6 +262,15 @@ class TwitterUserActor(BaseActor):
 
             logger.info(f"[推文] 第 {i + 1} 次滚动...")
             await HumanUtils.smart_scroll(session.page, 1, 3)
+
+        # 宽限期：最后一次拦截到的大响应体（~200KB-1MB）解析需 1-2s，
+        # 可能晚于滚动循环结束；不等会导致本次 action 统计为 0 且数据不落库
+        if not self.stop_scroll and not self.resources:
+            for _ in range(8):
+                await asyncio.sleep(0.5)
+                if self.resources:
+                    await asyncio.sleep(0.5)
+                    break
 
         # 提取结果并保存数据（即存即落库）
         tweet_count = min(len(self.resources), max)
@@ -455,8 +468,12 @@ class TwitterUserActor(BaseActor):
         content_type = response.headers.get("content-type", "")
 
         if "application/json" in content_type:
-            if "/UserTweetsAndReplies" in response.url:
-                logger.info(f"[拦截] /UserTweetsAndReplies {response.url[:100]}...")
+            # X 2026-12 前端改版：主页默认 tab → UserOriginalsTimeline，/with_replies →
+            # UserRepliesTimeline；旧端点 UserTweetsAndReplies 保留兜底。
+            # 三者响应结构一致（data.user.result.timeline[_v2].timeline.instructions），
+            # parse_user_tweets_and_replies 通用。
+            if any(op in response.url for op in ("UserOriginalsTimeline", "UserRepliesTimeline", "UserTweetsAndReplies")):
+                logger.info(f"[拦截] 时间线响应 {response.url[:100]}...")
                 try:
                     data = await response.json()
                     resources = self.parse_user_tweets_and_replies(data)

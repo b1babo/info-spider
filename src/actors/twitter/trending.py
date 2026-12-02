@@ -118,7 +118,9 @@ class TwitterTrendingActor(BaseActor):
         """滚动页面并提取趋势，立即保存并返回统计信息"""
         scroll_times = action_params.get('scroll_times', 10)
         max = action_params.get('max', 50)
-        reset = action_params.get('reset', True)
+        # 默认不重置：init() 导航时拦截器往往已收到趋势数据（一次请求全量返回），
+        # reset=True 会把它清掉且滚动不会再触发新请求 → 永远 0 条。要全新数据请开新 session。
+        reset = action_params.get('reset', False)
 
         # 确保响应拦截已启用
         if not self._response_handler_registered:

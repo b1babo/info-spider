@@ -540,8 +540,9 @@ class GoogleSearchActor(BaseActor):
         results = []
 
         try:
-            # 查找所有带 data-q 属性的 related-question-pair div
-            questions = await session.page.locator("div.related-question-pair[data-q]").all()
+            # 2026-12 Google DOM 改版：related-question-pair 上不再带 data-q（data-q
+            # 只是深层展开用的查询词），问题文本改从容器内首个标题元素读取
+            questions = await session.page.locator("div.related-question-pair").all()
 
             if not questions:
                 logger.debug("[_parse_people_also_ask] 未找到 PAA 问题")
@@ -551,8 +552,12 @@ class GoogleSearchActor(BaseActor):
 
             for idx, q_div in enumerate(questions):
                 try:
-                    # 从 data-q 属性提取问题
+                    # 优先 data-q 属性（旧结构），退回首标题文本（新结构）
                     question = await q_div.get_attribute("data-q")
+                    if not question:
+                        heading = q_div.locator("h3, div[role='heading']").first
+                        if await heading.count() > 0:
+                            question = (await heading.inner_text()).strip()
                     if not question:
                         continue
 

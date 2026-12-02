@@ -66,7 +66,10 @@ class ResourceStorage:
             ).fetchone()
             if row:
                 return row["pk"]
-        if strategy in ("url", "both") and url_norm:
+        # url 兜底只对无 id 的资源开放（如 hot_topic 靠 URL 去重）。
+        # 有 id 的资源禁走 url 层：page/page_section 故意共享页面 URL、
+        # reddit 评论用作者主页当 URL——按 url 合并会把不同资源错并成一行
+        if strategy in ("url", "both") and url_norm and not r.id:
             row = cur.execute(
                 "SELECT pk FROM resources WHERE url_normalized=? AND url_normalized != ''",
                 (url_norm,)
@@ -167,10 +170,15 @@ class ResourceStorage:
         - 本资源自身是 comment → 嵌套的是楼中楼，子 pk 进其 output_ids
         - 其他类型 → 嵌套的是评论，子 pk 进其 comment_ids"""
         related_col = "output_ids" if r.resource_type == "comment" else "comment_ids"
-        related_pks = [
-            self._upsert_one(cur, c, session_id, actor, now, counts)
-            for c in (r.comment_resource or [])
-        ]
+        seen_pks: set = set()
+        ordered_pks: List[int] = []
+        for c in (r.comment_resource or []):
+            cpk = self._upsert_one(cur, c, session_id, actor, now, counts)
+            # actor 侧的树可能含重复/自引用节点（如同一评论出现在多处）：
+            # 顺序去重，pk 落定后统一滤自身
+            if cpk and cpk not in seen_pks:
+                seen_pks.add(cpk)
+                ordered_pks.append(cpk)
 
         platform = platform_slug(r.resource_platform)
         url_norm = ""
@@ -201,14 +209,15 @@ class ResourceStorage:
                 r.model_dump_json(),
             ]
             cur.execute(f"UPDATE resources SET {sets} WHERE pk=?", (*values, pk))
-            self._append_ids(cur, pk, related_col, related_pks)
+            self._append_ids(cur, pk, related_col,
+                             [p for p in ordered_pks if p != pk])
             self._replace_hashtags(cur, pk, r)
             if new_type != "comment":
                 self._snapshot(cur, pk, r, now, session_id)
             counts["updated"] += 1
             return pk
 
-        related_json = json.dumps(related_pks)
+        related_json = json.dumps([p for p in ordered_pks if p is not None])
         cur.execute(
             "INSERT INTO resources (id, platform, resource_type, "
             "resource_url, url_normalized, resource_content, description, "

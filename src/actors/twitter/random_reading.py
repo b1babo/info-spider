@@ -68,7 +68,8 @@ class TwitterRandomReadingActor(BaseActor):
         scroll_times = action_params.get('scroll_times', 10)
         max = action_params.get('max', 100)
         time_range = action_params.get('time_range', 24)
-        reset = action_params.get('reset', True)
+        # 默认不重置：init() 导航期间拦截器已在收数据；要全新数据请开新 session
+        reset = action_params.get('reset', False)
 
         if reset:
             self.resources = []
@@ -82,6 +83,18 @@ class TwitterRandomReadingActor(BaseActor):
                 break
             logger.info(f"[首页推荐] Scroll {i + 1}")
             await HumanUtils.smart_scroll(session.page, 1, 3)
+
+        # 宽限期：拦截器解析大响应体（~1MB）需 1-2s，滚动循环可能先结束；
+        # 不等的话 action 返回 0 条且 close 会拔掉监听器，数据永远丢
+        for _ in range(8):
+            if self.stop_scroll:
+                break
+            await asyncio.sleep(0.5)
+            if not self.resources:
+                continue
+            # 数据已到，再给在途解析 0.5s 收尾
+            await asyncio.sleep(0.5)
+            break
 
         # 保存数据并返回统计信息
         count = min(len(self.resources), max)
@@ -135,6 +148,7 @@ class TwitterRandomReadingActor(BaseActor):
                 try:
                     data = await response.json()
                     resources = self.parse_home_timeline(data)
+                    logger.info(f"[Intercept] 解析到 {len(resources)} 条（过滤前）")
                     self._process_resources(resources)
                 except Exception as e:
                     logger.error(f"[Intercept] Parse failed: {e}")
@@ -146,6 +160,7 @@ class TwitterRandomReadingActor(BaseActor):
                 self.resources.append(r)
             else:
                 self.out_time_time_number += 1
+                logger.info(f"[Intercept] 超出时间范围: {r.resource_create_time} (>{self.time_range}h)")
                 if self.out_time_time_number >= self.out_time_max:
                     self.stop_scroll = True
 
