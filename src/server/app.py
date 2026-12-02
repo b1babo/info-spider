@@ -87,11 +87,20 @@ def create_app(config: AppConfig) -> FastAPI:
         class SPAStaticFiles(StaticFiles):
             async def get_response(self, path: str, scope):
                 try:
-                    return await super().get_response(path, scope)
+                    response = await super().get_response(path, scope)
                 except StarletteHTTPException as e:
                     if e.status_code == 404:  # 前端路由（/resources/31 等）→ index.html
-                        return await super().get_response("index.html", scope)
-                    raise
+                        response = await super().get_response("index.html", scope)
+                    else:
+                        raise
+                # HTML 永远回源校验（浏览器启发式缓存会让新版 UI 刷不出来）；
+                # 带内容哈希的 /assets/ 长缓存
+                if response.status_code == 200:
+                    if response.headers.get("content-type", "").startswith("text/html"):
+                        response.headers["Cache-Control"] = "no-cache"
+                    elif path.startswith("assets/"):
+                        response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+                return response
 
         app.mount("/", SPAStaticFiles(directory=ui_dist, html=True), name="ui")
         logger.info(f"Web UI mounted from {ui_dist}")

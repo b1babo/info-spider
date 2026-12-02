@@ -1,5 +1,5 @@
-// 会话详情：轮询会话状态 + 执行 action（选 action / JSON 参数 / 结果）+ 执行历史 + 关闭
-import { useMemo, useState } from "react";
+// 会话详情：轮询会话状态 + 执行 action（选 action / 参数表单 / 结果）+ 执行历史 + 关闭
+import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { api, ApiError } from "../api/client";
 import { useApi, usePoll } from "../hooks/useApi";
@@ -21,7 +21,7 @@ export function SessionDetail() {
 
   // invoke 表单状态
   const [actionName, setActionName] = useState("");
-  const [paramsText, setParamsText] = useState("{}");
+  const [form, setForm] = useState<Record<string, string | boolean | undefined>>({});
   const [invoking, setInvoking] = useState(false);
   const [result, setResult] = useState<string | null>(null);
 
@@ -31,35 +31,53 @@ export function SessionDetail() {
   );
 
   const action = actorInfo?.actions.find(a => a.name === actionName) ?? null;
-  const defaultParams = useMemo(() => {
+
+  // 表单值 → 请求 params：数字转 Number，空/未设置不传
+  const buildParams = (): Record<string, unknown> => {
     const o: Record<string, unknown> = {};
     for (const p of action?.params?.params ?? []) {
-      if (p.default !== undefined) o[p.name] = p.default;
+      const v = form[p.name];
+      if (v === undefined || v === "") continue;
+      if (p.type === "integer" || p.type === "number") {
+        const n = Number(v);
+        if (!Number.isNaN(n)) o[p.name] = n;
+      } else {
+        o[p.name] = v;
+      }
     }
     return o;
-  }, [action]);
+  };
+
+  const missingRequired = (action?.params?.params ?? [])
+    .filter(p => p.required && (form[p.name] === undefined || form[p.name] === ""));
+
+  const resetForm = (name?: string) => {
+    const a = actorInfo?.actions.find(x => x.name === (name ?? actionName));
+    const o: Record<string, string | boolean | undefined> = {};
+    for (const p of a?.params?.params ?? []) {
+      if (p.default !== undefined) {
+        o[p.name] = typeof p.default === "boolean" ? p.default : String(p.default);
+      }
+    }
+    setForm(o);
+  };
 
   const pickAction = (name: string) => {
     setActionName(name);
-    const a = actorInfo?.actions.find(x => x.name === name);
-    const o: Record<string, unknown> = {};
-    for (const p of a?.params?.params ?? []) if (p.default !== undefined) o[p.name] = p.default;
-    setParamsText(JSON.stringify(o, null, 2));
+    resetForm(name);
     setResult(null);
   };
 
+  // actor 信息加载后自动预选第一个 action，参数表单即刻可见（多数 actor 只有 1-2 个 action）
+  useEffect(() => {
+    if (!actionName && actorInfo?.actions.length) pickAction(actorInfo.actions[0].name);
+  }, [actorInfo, actionName]);
+
   const invoke = async () => {
     if (!sid || !actionName) return;
-    let params: Record<string, unknown>;
-    try {
-      params = paramsText.trim() ? JSON.parse(paramsText) : {};
-    } catch (e) {
-      showToast(`参数不是合法 JSON：${(e as Error).message}`);
-      return;
-    }
     setInvoking(true);
     try {
-      const res = await api.invoke(sid, actionName, params);
+      const res = await api.invoke(sid, actionName, buildParams());
       setResult(JSON.stringify(res, null, 2));
       if (res?.status === "error") showToast("action 执行了但抓取失败（业务错误，详见结果）");
       else showToast(`${actionName} 执行成功`);
@@ -82,7 +100,7 @@ export function SessionDetail() {
   };
 
   const buildCurl = () => {
-    const body = JSON.stringify({ params: (() => { try { return JSON.parse(paramsText); } catch { return {}; } })() });
+    const body = JSON.stringify({ params: buildParams() });
     return `curl -X POST http://127.0.0.1:7666/api/sessions/${sid}/actions/${actionName || "{action}"} \\\n  -H "Content-Type: application/json" \\\n  -d '${body}'`;
   };
 
@@ -148,33 +166,59 @@ export function SessionDetail() {
                             <option key={a.name} value={a.name}>{a.name} — {a.description}</option>
                           ))}
                         </select>
-                        <button className="btn primary" disabled={!actionName || invoking} onClick={invoke}>
+                        <button className="btn primary" disabled={!actionName || invoking || missingRequired.length > 0} onClick={invoke}>
                           <IconPlay size={13} />{invoking ? "执行中…" : "执行"}
                         </button>
-                      </div>
-                      {action && (
-                        <div className="card-hint" style={{ marginTop: 8 }}>
-                          {action.params?.params?.length
-                            ? action.params.params.map(pp =>
-                                `${pp.name}: ${pp.type}${pp.default !== undefined ? ` = ${JSON.stringify(pp.default)}` : ""}${pp.required ? "（必填）" : ""}`
-                              ).join(" · ")
-                            : "该 action 无参数"}
-                        </div>
-                      )}
-                      <textarea className="input mono" rows={5}
-                        style={{ marginTop: 10, height: "auto", padding: 10, fontSize: 12, lineHeight: 1.6, resize: "vertical" }}
-                        value={paramsText} onChange={e => setParamsText(e.target.value)}
-                        placeholder="{}" />
-                      <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 8 }}>
-                        <button className="btn ghost" onClick={() => setParamsText(JSON.stringify(defaultParams, null, 2))}>
-                          <IconRefresh size={12} /> 恢复默认参数
-                        </button>
-                        {actionName && (
-                          <button className="btn ghost" onClick={() => copyText(buildCurl(), showToast, "已复制 curl")}>
-                            复制 curl
-                          </button>
+                        {missingRequired.length > 0 && (
+                          <span style={{ fontSize: 12, color: "var(--red)" }}>
+                            必填参数未填：{missingRequired.map(p => p.name).join(", ")}
+                          </span>
                         )}
                       </div>
+                      {action && (action.params?.params?.length ?? 0) > 0 && (
+                        <div className="param-form">
+                          {action.params.params.map(p => (
+                            <div className="pf-row" key={p.name} title={p.description}>
+                              <label className="pf-name mono">
+                                {p.name}{p.required && <span className="pf-req"> *</span>}
+                              </label>
+                              {p.type === "boolean" ? (
+                                <select className="select" style={{ flex: 1, minWidth: 0 }}
+                                  value={form[p.name] === undefined ? "" : String(form[p.name])}
+                                  onChange={e => setForm(f => ({ ...f, [p.name]: e.target.value === "" ? undefined : e.target.value === "true" }))}>
+                                  <option value="">（默认，不传）</option>
+                                  <option value="true">true</option>
+                                  <option value="false">false</option>
+                                </select>
+                              ) : (
+                                <input className="input mono" style={{ flex: 1, minWidth: 0 }}
+                                  type={p.type === "integer" || p.type === "number" ? "number" : "text"}
+                                  value={typeof form[p.name] === "boolean" ? "" : (form[p.name] as string | undefined) ?? ""}
+                                  placeholder={p.default !== undefined ? `默认 ${JSON.stringify(p.default)}` : p.description || p.type}
+                                  onChange={e => setForm(f => ({ ...f, [p.name]: e.target.value === "" ? undefined : e.target.value }))} />
+                              )}
+                              <span className="pf-type">
+                                {p.type}{p.default !== undefined ? ` = ${JSON.stringify(p.default)}` : ""} · {p.required ? "必填" : "可选"}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                      {action && (action.params?.params?.length ?? 0) === 0 && (
+                        <div className="card-hint" style={{ marginTop: 8 }}>该 action 无参数</div>
+                      )}
+                      {action && (
+                        <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 8 }}>
+                          <button className="btn ghost" onClick={() => resetForm()}>
+                            <IconRefresh size={12} /> 恢复默认参数
+                          </button>
+                          {actionName && (
+                            <button className="btn ghost" onClick={() => copyText(buildCurl(), showToast, "已复制 curl")}>
+                              复制 curl
+                            </button>
+                          )}
+                        </div>
+                      )}
                       {result != null && (
                         <div style={{ marginTop: 10 }}>
                           <div className="sec-label">执行结果</div>
@@ -213,7 +257,7 @@ export function SessionDetail() {
                 <div className="meta-row"><span className="meta-k">能力</span><span className="meta-v mono">{s.actor}</span></div>
                 <div className="meta-row"><span className="meta-k">连接</span><span className="meta-v mono">{s.profile}</span></div>
                 <div className="meta-row"><span className="meta-k">模式</span><span className="meta-v">{s.mode}</span></div>
-                <div className="meta-row"><span className="meta-k">创建于</span><span className="meta-v">{s.created_at ? `${fmtDate(s.created_at * 1000)} ${fmtTime(s.created_at * 1000)}` : "—"}</span></div>
+                <div className="meta-row"><span className="meta-k">创建于</span><span className="meta-v">{s.created_at ? `${fmtDate(s.created_at)} ${fmtTime(s.created_at)}` : "—"}</span></div>
                 <div className="meta-row"><span className="meta-k">运行时长</span><span className="meta-v">{fmtUptime(s.uptime_seconds)}</span></div>
                 {s.current_url && (
                   <div className="meta-row"><span className="meta-k">当前页面</span>

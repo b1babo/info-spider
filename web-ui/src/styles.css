@@ -376,8 +376,15 @@ a { color: inherit; }
 .action-row:last-child { border-bottom: none; }
 .action-name { font-family: var(--mono); font-size: 12.5px; font-weight: 600; width: 168px; flex: none; }
 .action-desc { font-size: 12.5px; color: var(--text-2); flex: 1; min-width: 0; }
-.param-chips { display: flex; gap: 4px; flex-wrap: wrap; flex: none; max-width: 210px; justify-content: flex-end; }
+.param-chips { display: flex; gap: 4px; flex-wrap: wrap; align-items: center; }
 .param-chip { font-family: var(--mono); font-size: 10.5px; background: var(--hover); color: var(--text-2); border-radius: 5px; padding: 1px 6px; white-space: nowrap; }
+
+/* 会话详情：action 参数表单（逐参数输入，必填标 *） */
+.param-form { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+.pf-row { display: grid; grid-template-columns: 150px minmax(0, 1fr) auto; gap: 10px; align-items: center; }
+.pf-name { font-size: 12px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pf-req { color: var(--red); font-weight: 700; }
+.pf-type { font-size: 11px; color: var(--text-3); white-space: nowrap; }
 
 .profile-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
 .profile-card { padding: 18px 20px; display: flex; flex-direction: column; gap: 12px; }

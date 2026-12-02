@@ -43,7 +43,7 @@ export function RunModal({ actor, profiles, onClose, onRun }: {
         <div className="modal-head">
           <div>
             <div className="card-title">运行 {actor.name}</div>
-            <div className="card-hint">选连接（+ 目标 URL）→ POST /api/actors/{"{actor}"}/run 实例化为会话，拿 session_id 调 action</div>
+            <div className="card-hint">运行 = 创建会话（选连接 + 浏览器模式给 URL）；action 参数在会话详情页执行 action 时填写</div>
           </div>
           <button className="btn ghost" onClick={onClose}>取消</button>
         </div>
