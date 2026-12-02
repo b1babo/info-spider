@@ -253,7 +253,7 @@ run 时对 browser profile 自动预检 CDP `/json/version`（不通 → 503 且
 main.py                  # 入口：setup_logging + src.cli.main
 config.yaml
 web-ui/                  # 正式 React 控制台（npm run build → dist/ 由 FastAPI 服务）
-docs/                    # api-design.md（API 设计稿）+ 各平台 actor 指南
+docs/                    # api-design.md（API 设计稿）+ content-taxonomy.md（内容类型与 actor 输入输出现状）+ schema-design.md（数据结构定稿，待实施）+ 各平台 actor 指南
 designs/                 # info-spider-web-ui/（早期 HTML 原型，python3 serve.py 预览）
 data/spider.db           # SQLite（resources/analytics_history/comments/hashtags/action_runs）
 logs/                    # 日志（7 天轮转）
