@@ -1,6 +1,7 @@
 // 能力清单：左列 actor 列表，右列详情（actions + 参数）+ 运行 → RunModal
+// 选中态同步到 URL（/actors/{name}），刷新/直链可定位
+import { useNavigate, useParams, Navigate } from "react-router-dom";
 import { useState } from "react";
-import { useNavigate } from "react-router-dom";
 import { api } from "../api/client";
 import { useApi, usePoll } from "../hooks/useApi";
 import { Empty, Loading, ErrorState, ModeBadge, ParamChips } from "../components/ui";
@@ -9,16 +10,19 @@ import { IconBlocks, IconPlay } from "../components/icons";
 
 export function Actors() {
   const nav = useNavigate();
+  const { name } = useParams();
   const list = useApi(() => api.actors(), []);
   const profiles = usePoll(() => api.profiles(), [], 5000); // 占用状态要新鲜，供 RunModal 禁用判定
-  const [selected, setSelected] = useState<string | null>(null);
   const [running, setRunning] = useState<string | null>(null);
 
   if (list.error) return <div className="view-wrap fade-in" data-screen-label="能力"><div className="card"><ErrorState error={list.error} onRetry={list.reload} /></div></div>;
   if (!list.data) return <div className="view-wrap fade-in" data-screen-label="能力"><Loading /></div>;
 
   const actors = list.data.actors;
-  const current = actors.find(a => a.name === (selected ?? actors[0]?.name)) ?? null;
+  // URL 里带了不存在的能力名 → 回列表页
+  if (name && !actors.some(a => a.name === name)) return <Navigate to="/actors" replace />;
+
+  const current = actors.find(a => a.name === (name ?? actors[0]?.name)) ?? null;
 
   return (
     <div className="view-wrap fade-in" data-screen-label="能力">
@@ -35,7 +39,7 @@ export function Actors() {
             {actors.map(a => (
               <button key={a.name}
                 className={"actor-item" + (current?.name === a.name ? " active" : "")}
-                onClick={() => setSelected(a.name)}>
+                onClick={() => nav(`/actors/${a.name}`)}>
                 <span className="a-name">{a.name}</span>
                 <span className="a-desc">{a.description}</span>
                 <span style={{ marginTop: 3 }}><ModeBadge mode={a.mode} /></span>

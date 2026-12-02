@@ -17,6 +17,7 @@ export function App() {
         <Route path="/resources" element={<Library />} />
         <Route path="/resources/:pk" element={<ResourceDetail />} />
         <Route path="/actors" element={<Actors />} />
+        <Route path="/actors/:name" element={<Actors />} />
         <Route path="/sessions" element={<Sessions />} />
         <Route path="/sessions/:sid" element={<SessionDetail />} />
         <Route path="/profiles" element={<Profiles />} />
