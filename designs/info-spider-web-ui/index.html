@@ -358,6 +358,19 @@ a { color: inherit; }
 .actor-item .a-name { font-family: var(--mono); font-size: 12.5px; font-weight: 600; }
 .actor-item .a-desc { font-size: 11.5px; color: var(--text-3); }
 .actor-item.active .a-desc { color: oklch(78% 0.005 95); }
+/* 能力页：主从双栏独立滚动 —— 列表随便滚，详情钉在一屏内；顶部过滤框 */
+.actors-grid { display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 14px; align-items: stretch; height: calc(100vh - 176px); min-height: 440px; }
+.actors-grid > .card { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+.actor-filter { flex: none; margin: 8px 8px 2px; padding: 7px 10px; border: 1px solid var(--border); border-radius: 8px; font-size: 12px; background: var(--surface-2); color: var(--text); outline: none; }
+.actor-filter:focus { border-color: var(--accent); background: var(--surface); }
+.actor-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 6px 8px 8px; }
+.actor-foot { flex: none; padding: 7px 12px; border-top: 1px solid var(--border); font-size: 11px; color: var(--text-3); }
+.detail-scroll { flex: 1; min-height: 0; overflow-y: auto; }
+.actor-group-head { display: flex; align-items: center; gap: 6px; width: 100%; padding: 7px 10px; font-size: 11px; font-weight: 650; color: var(--text-2); text-transform: uppercase; letter-spacing: .4px; cursor: pointer; user-select: none; border-radius: 6px; transition: background .12s; }
+.actor-group-head:hover { background: var(--hover); }
+.actor-group-head .chev { display: inline-flex; transition: transform .15s; color: var(--text-3); }
+.actor-group-head.open .chev { transform: rotate(90deg); }
+.actor-group-head .cnt { margin-left: auto; color: var(--text-3); font-weight: 500; }
 .action-list { display: flex; flex-direction: column; }
 .action-row { display: flex; gap: 12px; align-items: baseline; padding: 11px 4px; border-bottom: 1px solid var(--border); }
 .action-row:last-child { border-bottom: none; }

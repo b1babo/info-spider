@@ -371,10 +371,47 @@ function RunModal({ actor, onClose, onRun }) {
 }
 
 // ---------- 能力视图（Actors · 主入口：详情 → 运行） ----------
+// 平台分组：actor 名前缀 → 分组（B1 叠加方案 1：独立滚动 + 过滤 + 分组折叠）
+const PLATFORMS = [
+  { key: "twitter", label: "Twitter/X" },
+  { key: "reddit", label: "Reddit" },
+  { key: "google", label: "Google" },
+  { key: "bing", label: "Bing" },
+  { key: "product_hunt", label: "Product Hunt" },
+];
+const platOf = name => (PLATFORMS.find(p => name.startsWith(p.key)) || { key: "other" }).key;
+
 function ActorsView({ onRun }) {
   const [sel, setSel] = useState(ACTORS[0].name);
+  const [q, setQ] = useState("");
+  const [open, setOpen] = useState(() => ({ [platOf(ACTORS[0].name)]: true }));
+  const listRef = useRef(null);
   const actor = ACTORS.find(a => a.name === sel);
   const actionCount = ACTORS.reduce((s, a) => s + a.actions.length, 0);
+  const kw = q.trim().toLowerCase();
+  const filtered = kw
+    ? ACTORS.filter(a => (a.name + " " + a.desc).toLowerCase().includes(kw))
+    : ACTORS;
+
+  const toggle = p => setOpen(o => ({ ...o, [p]: !o[p] }));
+  const pickActor = a => {
+    setSel(a.name);
+    setOpen(o => ({ ...o, [platOf(a.name)]: true }));
+  };
+
+  // 选中项始终滚进可视区（点选 / 过滤后重选）
+  useEffect(() => {
+    const el = listRef.current && listRef.current.querySelector(".actor-item.active");
+    if (el) el.scrollIntoView({ block: "nearest" });
+  }, [sel, kw]);
+
+  const renderItem = a => (
+    <button key={a.name} className={"actor-item" + (a.name === sel ? " active" : "")} onClick={() => pickActor(a)}>
+      <span className="a-name">{a.name}</span>
+      <span className="a-desc">{a.desc}</span>
+    </button>
+  );
+
   return (
     <div className="view-wrap fade-in" data-screen-label="能力">
       <div className="topbar">
@@ -383,17 +420,43 @@ function ActorsView({ onRun }) {
           <div className="topbar-sub">{ACTORS.length} 个 Actor · 共 {actionCount} 个业务 Action · src/actors/ 自动发现 · init/cleanup 生命周期由 run / close 端点托管</div>
         </div>
       </div>
-      <div className="sys-grid">
-        <div className="card actor-list">
-          {ACTORS.map(a => (
-            <button key={a.name} className={"actor-item" + (a.name === sel ? " active" : "")} onClick={() => setSel(a.name)}>
-              <span className="a-name">{a.name}</span>
-              <span className="a-desc">{a.desc}</span>
-            </button>
-          ))}
+      <div className="actors-grid">
+        <div className="card" style={{ padding: 0 }}>
+          <input className="actor-filter" placeholder="过滤：名称 / 描述…" value={q}
+            onChange={e => setQ(e.target.value)} />
+          <div className="actor-scroll" ref={listRef}>
+            {kw ? (
+              // 过滤模式：平铺匹配项，不受折叠影响
+              <div className="actor-list" style={{ padding: 0 }}>
+                {filtered.map(renderItem)}
+              </div>
+            ) : (
+              <div className="actor-list" style={{ padding: 0, gap: 0 }}>
+                {PLATFORMS.map(p => {
+                  const items = ACTORS.filter(a => platOf(a.name) === p.key);
+                  if (!items.length) return null;
+                  const op = !!open[p.key];
+                  return (
+                    <div key={p.key}>
+                      <button className={"actor-group-head" + (op ? " open" : "")} onClick={() => toggle(p.key)}>
+                        <span className="chev"><IconArrowRight size={11} /></span>
+                        <span>{p.label}</span>
+                        <span className="cnt">{items.length}</span>
+                      </button>
+                      {op && <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>{items.map(renderItem)}</div>}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+            {filtered.length === 0 && (
+              <div className="card-hint" style={{ padding: "10px 12px" }}>没有匹配的 Actor · 清空过滤词重试</div>
+            )}
+          </div>
+          <div className="actor-foot">{filtered.length}/{ACTORS.length} 个能力 · 共 {filtered.reduce((s, a) => s + a.actions.length, 0)} 个 action</div>
         </div>
         <div className="card">
-          <div className="card-head" style={{ paddingBottom: 14, borderBottom: "1px solid var(--border)", marginTop: 0 }}>
+          <div className="card-head" style={{ paddingBottom: 14, borderBottom: "1px solid var(--border)", marginTop: 0, flex: "none" }}>
             <div>
               <div className="card-title mono" style={{ fontSize: 14 }}>{actor.name}</div>
               <div className="card-hint" style={{ marginTop: 2 }}>{actor.desc}</div>
@@ -406,7 +469,7 @@ function ActorsView({ onRun }) {
               </button>
             </div>
           </div>
-          <div style={{ padding: "4px 20px 14px" }}>
+          <div className="detail-scroll" style={{ padding: "4px 20px 14px" }}>
             <div className="action-list">
               {actor.actions.map(ac => (
                 <div className="action-row" key={ac.name}>
