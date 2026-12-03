@@ -50,7 +50,25 @@ class TwitterArticleActor(BaseActor):
                     {"name": "fetch_body", "type": "boolean", "required": False, "default": True, "description": "是否抓取完整正文"}
                 ]
             }
-        )
+        ,
+    result_schema={
+                "status": {
+                        "type": "string",
+                        "description": "success | error"
+                },
+                "total_collected": {
+                        "type": "integer",
+                        "description": "收集到的文章数"
+                },
+                "time_range_hours": {
+                        "type": "integer",
+                        "description": "生效的时间范围（小时）"
+                },
+                "storage_stats": {
+                        "type": "object",
+                        "description": "落库统计 {total, added, updated, skipped}"
+                }
+        },)
 
         # 内部状态
         self.resources: List[Resource] = []

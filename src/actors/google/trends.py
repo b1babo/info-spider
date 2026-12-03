@@ -42,7 +42,29 @@ class GoogleTrendsActor(BaseActor):
                     {"name": "geo", "type": "string", "required": False, "default": ""}
                 ]
             }
-        )
+        ,
+    result_schema={
+                "status": {
+                        "type": "string",
+                        "description": "success | error"
+                },
+                "keyword": {
+                        "type": "string",
+                        "description": "查询的关键词"
+                },
+                "total_collected": {
+                        "type": "integer",
+                        "description": "入库的趋势资源数"
+                },
+                "csv_file": {
+                        "type": "string",
+                        "description": "下载的 CSV 文件路径（session 数据目录下，若有）"
+                },
+                "storage_stats": {
+                        "type": "object",
+                        "description": "落库统计 {total, added, updated, skipped}"
+                }
+        },)
 
         self.register_action(
             "compare_keywords",
@@ -55,7 +77,29 @@ class GoogleTrendsActor(BaseActor):
                     {"name": "geo", "type": "string", "required": False, "default": ""}
                 ]
             }
-        )
+        ,
+    result_schema={
+                "status": {
+                        "type": "string",
+                        "description": "success | error"
+                },
+                "keywords": {
+                        "type": "array",
+                        "description": "比较的关键词列表（string[]）"
+                },
+                "total_collected": {
+                        "type": "integer",
+                        "description": "入库的趋势资源数"
+                },
+                "csv_file": {
+                        "type": "string",
+                        "description": "下载的 CSV 文件路径（若有）"
+                },
+                "storage_stats": {
+                        "type": "object",
+                        "description": "落库统计 {total, added, updated, skipped}"
+                }
+        },)
 
         self.register_action(
             "regional_interest",
@@ -68,7 +112,33 @@ class GoogleTrendsActor(BaseActor):
                     {"name": "time_range", "type": "string", "required": False, "default": "today 12-m"}
                 ]
             }
-        )
+        ,
+    result_schema={
+                "status": {
+                        "type": "string",
+                        "description": "success | error"
+                },
+                "keyword": {
+                        "type": "string",
+                        "description": "查询的关键词"
+                },
+                "geo": {
+                        "type": "string",
+                        "description": "地区代码"
+                },
+                "csv_file": {
+                        "type": "string",
+                        "description": "下载的 CSV 文件路径"
+                },
+                "regional_note": {
+                        "type": "string",
+                        "description": "地区数据不可用时给出的说明"
+                },
+                "storage_stats": {
+                        "type": "object",
+                        "description": "落库统计 {total, added, updated, skipped}"
+                }
+        },)
 
         # 状态变量
         self.resources: List[Resource] = []

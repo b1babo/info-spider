@@ -149,6 +149,14 @@ export function Actors() {
                           </div>
                         </div>
                       )}
+                      {act.result && Object.keys(act.result).length > 0 && (
+                        <div className="card-hint" style={{ marginTop: 4 }}>
+                          <span style={{ color: "var(--text-2)", fontWeight: 550 }}>返回 </span>
+                          {Object.entries(act.result).map(([k, f]) =>
+                            `${k}: ${f.type}${f.description ? `（${f.description}）` : ""}`
+                          ).join(" · ")}
+                        </div>
+                      )}
                     </div>
                   </div>
                 ))}

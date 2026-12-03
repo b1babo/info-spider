@@ -41,7 +41,25 @@ class ProductHuntActor(BaseActor):
                     {"name": "max", "type": "integer", "required": False, "default": 100, "description": "最大处理数量"}
                 ]
             }
-        )
+        ,
+    result_schema={
+                "status": {
+                        "type": "string",
+                        "description": "success | error"
+                },
+                "total_collected": {
+                        "type": "integer",
+                        "description": "API 返回并解析出的产品数"
+                },
+                "processed": {
+                        "type": "integer",
+                        "description": "实际处理的产品数（受 max 限制）"
+                },
+                "storage_stats": {
+                        "type": "object",
+                        "description": "落库统计 {total, added, updated, skipped}"
+                }
+        },)
 
         # 状态变量
         self.resources: List[Resource] = []

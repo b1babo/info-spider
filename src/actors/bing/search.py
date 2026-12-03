@@ -118,7 +118,33 @@ class BingSearchActor(BaseActor):
                     {"name": "max_sections", "type": "integer", "required": False, "default": 20}
                 ]
             }
-        )
+        ,
+    result_schema={
+                "status": {
+                        "type": "string",
+                        "description": "success | error"
+                },
+                "url": {
+                        "type": "string",
+                        "description": "抽取的页面 URL"
+                },
+                "title": {
+                        "type": "string",
+                        "description": "页面标题"
+                },
+                "meta_description": {
+                        "type": "string",
+                        "description": "meta description"
+                },
+                "section_count": {
+                        "type": "integer",
+                        "description": "章节数（章节已入库为 page_section，挂在 page 的 output_ids 下）"
+                },
+                "storage_stats": {
+                        "type": "object",
+                        "description": "落库统计 {total, added, updated, skipped}"
+                }
+        },)
 
         self.register_action(
             "scroll_and_extract",
@@ -130,7 +156,37 @@ class BingSearchActor(BaseActor):
                     {"name": "max", "type": "integer", "required": False, "default": 100}
                 ]
             }
-        )
+        ,
+    result_schema={
+                "status": {
+                        "type": "string",
+                        "description": "success | error"
+                },
+                "query": {
+                        "type": "string",
+                        "description": "生效的搜索词"
+                },
+                "scroll_times": {
+                        "type": "integer",
+                        "description": "滚动次数"
+                },
+                "total_collected": {
+                        "type": "integer",
+                        "description": "搜索结果数"
+                },
+                "related_searches": {
+                        "type": "integer",
+                        "description": "相关搜索数"
+                },
+                "people_also_ask": {
+                        "type": "integer",
+                        "description": "People also ask 数"
+                },
+                "storage_stats": {
+                        "type": "object",
+                        "description": "落库统计 {total, added, updated, skipped}"
+                }
+        },)
 
         # 状态变量
         self.results: List[BingSearchResult] = []

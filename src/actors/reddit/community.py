@@ -44,7 +44,25 @@ class RedditCommunityActor(BaseActor):
                     {"name": "reset", "type": "boolean", "required": False, "default": True}
                 ]
             }
-        )
+        ,
+    result_schema={
+                "status": {
+                        "type": "string",
+                        "description": "success | error"
+                },
+                "total_collected": {
+                        "type": "integer",
+                        "description": "收集到的帖子数"
+                },
+                "scroll_times": {
+                        "type": "integer",
+                        "description": "实际滚动次数"
+                },
+                "storage_stats": {
+                        "type": "object",
+                        "description": "落库统计 {total, added, updated, skipped}"
+                }
+        },)
 
         # 状态变量
         self.resources: List[Resource] = []

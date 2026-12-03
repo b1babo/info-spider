@@ -38,7 +38,17 @@ class TwitterUserActor(BaseActor):
                     {"name": "enable", "type": "boolean", "required": False, "default": True, "description": "是否启用拦截"}
                 ]
             }
-        )
+        ,
+    result_schema={
+                "status": {
+                        "type": "string",
+                        "description": "success | error"
+                },
+                "interception_enabled": {
+                        "type": "boolean",
+                        "description": "拦截器是否已启用"
+                }
+        },)
 
         self.register_action(
             "fetch_tweets",
@@ -49,7 +59,25 @@ class TwitterUserActor(BaseActor):
                     {"name": "url", "type": "string", "required": False, "description": "用户主页URL，如 https://x.com/GitHub_Daily"}
                 ]
             }
-        )
+        ,
+    result_schema={
+                "status": {
+                        "type": "string",
+                        "description": "success | error"
+                },
+                "message": {
+                        "type": "string",
+                        "description": "结果说明"
+                },
+                "url": {
+                        "type": "string",
+                        "description": "导航后的页面 URL"
+                },
+                "page_type": {
+                        "type": "string",
+                        "description": "页面类型，恒为 tweets"
+                }
+        },)
 
         self.register_action(
             "scroll_and_extract",
@@ -64,7 +92,29 @@ class TwitterUserActor(BaseActor):
                     {"name": "fetch_body", "type": "boolean", "required": False, "default": True, "description": "是否抓取完整正文（仅文章页面有效）"}
                 ]
             }
-        )
+        ,
+    result_schema={
+                "status": {
+                        "type": "string",
+                        "description": "success | error"
+                },
+                "page_type": {
+                        "type": "string",
+                        "description": "tweets | articles（自动判断）"
+                },
+                "total_collected": {
+                        "type": "integer",
+                        "description": "收集到的资源数"
+                },
+                "time_range_hours": {
+                        "type": "integer",
+                        "description": "生效的时间范围（小时）"
+                },
+                "storage_stats": {
+                        "type": "object",
+                        "description": "落库统计 {total, added, updated, skipped}"
+                }
+        },)
 
         self.register_action(
             "fetch_articles",
@@ -78,7 +128,25 @@ class TwitterUserActor(BaseActor):
                     {"name": "scroll_times", "type": "integer", "required": False, "default": 30, "description": "列表滚动次数"}
                 ]
             }
-        )
+        ,
+    result_schema={
+                "status": {
+                        "type": "string",
+                        "description": "success | error"
+                },
+                "message": {
+                        "type": "string",
+                        "description": "结果说明"
+                },
+                "url": {
+                        "type": "string",
+                        "description": "导航后的页面 URL"
+                },
+                "page_type": {
+                        "type": "string",
+                        "description": "页面类型，恒为 articles"
+                }
+        },)
 
         # 初始化内部状态
         self.resources: List[Resource] = []

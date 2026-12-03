@@ -42,7 +42,29 @@ class GoogleSuggestActor(BaseActor):
                     {"name": "language", "type": "string", "required": False, "default": "en"}
                 ]
             }
-        )
+        ,
+    result_schema={
+                "status": {
+                        "type": "string",
+                        "description": "success | error"
+                },
+                "keyword": {
+                        "type": "string",
+                        "description": "查询的关键词"
+                },
+                "count": {
+                        "type": "integer",
+                        "description": "建议数量"
+                },
+                "suggestions": {
+                        "type": "array",
+                        "description": "建议词列表（string[]）"
+                },
+                "storage_stats": {
+                        "type": "object",
+                        "description": "落库统计 {total, added, updated, skipped}"
+                }
+        },)
 
         self.register_action(
             "expand_keywords",
@@ -57,7 +79,33 @@ class GoogleSuggestActor(BaseActor):
                     {"name": "language", "type": "string", "required": False, "default": "en"}
                 ]
             }
-        )
+        ,
+    result_schema={
+                "status": {
+                        "type": "string",
+                        "description": "success | error"
+                },
+                "seed": {
+                        "type": "string",
+                        "description": "种子词"
+                },
+                "total_unique": {
+                        "type": "integer",
+                        "description": "去重后的扩展词数"
+                },
+                "keywords": {
+                        "type": "array",
+                        "description": "去重后的扩展词列表（string[]）"
+                },
+                "storage_stats": {
+                        "type": "object",
+                        "description": "落库统计 {total, added, updated, skipped}"
+                },
+                "analysis_file": {
+                        "type": "string",
+                        "description": "导出的词频分析 JSON 路径（session 数据目录下）"
+                }
+        },)
 
         self.register_action(
             "batch_expand",
@@ -70,7 +118,33 @@ class GoogleSuggestActor(BaseActor):
                     {"name": "delay", "type": "number", "required": False, "default": 1.0}
                 ]
             }
-        )
+        ,
+    result_schema={
+                "status": {
+                        "type": "string",
+                        "description": "success | error"
+                },
+                "total_seeds": {
+                        "type": "integer",
+                        "description": "种子词数"
+                },
+                "total_keywords": {
+                        "type": "integer",
+                        "description": "扩展出的关键词总数"
+                },
+                "results": {
+                        "type": "array",
+                        "description": "每个种子词的明细列表"
+                },
+                "storage_stats": {
+                        "type": "object",
+                        "description": "落库统计 {total, added, updated, skipped}"
+                },
+                "analysis_file": {
+                        "type": "string",
+                        "description": "导出的词频分析 JSON 路径"
+                }
+        },)
 
         # 状态变量
         self.suggestions_data: Dict[str, Any] = {}

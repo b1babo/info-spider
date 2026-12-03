@@ -7,11 +7,25 @@ export interface ActionParam {
   description?: string;
 }
 
-/** action.params 的结构是 {"params": [...]}（沿用 BaseActor params_schema） */
+/** action.params / actor.run.params 的结构是 {"params": [...]}（沿用 BaseActor params_schema） */
+export interface ActionParam {
+  name: string;
+  type: string;
+  required?: boolean;
+  default?: unknown;
+  description?: string;
+}
+
+/** action 返回值 schema：键 → 类型 + 说明（供 agent/MCP outputSchema 映射） */
+export interface ResultSchema {
+  [key: string]: { type: string; description?: string };
+}
+
 export interface ActionInfo {
   name: string;
   description: string;
   params: { params: ActionParam[] };
+  result: ResultSchema;
 }
 
 /** run 初始化的 url 规格（url=null 表示该 actor 不用 URL，如固定导航/纯 API） */

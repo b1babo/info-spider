@@ -66,7 +66,41 @@ class TwitterTweetActor(BaseActor):
                      "description": "最大回复数量"}
                 ]
             }
-        )
+        ,
+    result_schema={
+                "status": {
+                        "type": "string",
+                        "description": "success | warning（页面加载但提取失败） | error"
+                },
+                "type": {
+                        "type": "string",
+                        "description": "内容类型：tweet | article"
+                },
+                "tweet": {
+                        "type": "object",
+                        "description": "type=tweet 时：{id, content, author, url, likes, replies, retweets, created_at}"
+                },
+                "article": {
+                        "type": "object",
+                        "description": "type=article 时：{id, title, content, author, url, views, likes, created_at}"
+                },
+                "replies_count": {
+                        "type": "integer",
+                        "description": "抓到的回复总数（全量已入库）"
+                },
+                "replies": {
+                        "type": "array",
+                        "description": "回复预览（前 5 条，{author, content}）"
+                },
+                "message": {
+                        "type": "string",
+                        "description": "warning / error 时的说明"
+                },
+                "url": {
+                        "type": "string",
+                        "description": "访问的推文 URL"
+                }
+        },)
 
         # 初始化内部状态
         self.resources: List[Resource] = []

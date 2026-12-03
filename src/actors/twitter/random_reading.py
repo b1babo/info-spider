@@ -42,7 +42,37 @@ class TwitterRandomReadingActor(BaseActor):
                     {"name": "reset", "type": "boolean", "required": False, "default": True}
                 ]
             }
-        )
+        ,
+    result_schema={
+                "status": {
+                        "type": "string",
+                        "description": "success | error"
+                },
+                "page_type": {
+                        "type": "string",
+                        "description": "恒为 home_timeline"
+                },
+                "total_collected": {
+                        "type": "integer",
+                        "description": "收集到的资源总数"
+                },
+                "tweets": {
+                        "type": "integer",
+                        "description": "其中推文数"
+                },
+                "articles": {
+                        "type": "integer",
+                        "description": "其中文章数"
+                },
+                "time_range_hours": {
+                        "type": "integer",
+                        "description": "生效的时间范围（小时）"
+                },
+                "storage_stats": {
+                        "type": "object",
+                        "description": "落库统计 {total, added, updated, skipped}"
+                }
+        },)
 
         self.resources: List[Resource] = []
         self._response_handler_registered = False

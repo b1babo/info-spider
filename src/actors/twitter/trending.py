@@ -40,7 +40,17 @@ class TwitterTrendingActor(BaseActor):
                     {"name": "enable", "type": "boolean", "required": False, "default": True, "description": "是否启用拦截"}
                 ]
             }
-        )
+        ,
+    result_schema={
+                "status": {
+                        "type": "string",
+                        "description": "success | error"
+                },
+                "interception_enabled": {
+                        "type": "boolean",
+                        "description": "拦截器是否已启用"
+                }
+        },)
 
         self.register_action(
             "scroll_and_extract",
@@ -53,7 +63,25 @@ class TwitterTrendingActor(BaseActor):
                     {"name": "reset", "type": "boolean", "required": False, "default": True, "description": "是否重置已收集的数据"}
                 ]
             }
-        )
+        ,
+    result_schema={
+                "status": {
+                        "type": "string",
+                        "description": "success | error"
+                },
+                "page_type": {
+                        "type": "string",
+                        "description": "恒为 trending"
+                },
+                "total_collected": {
+                        "type": "integer",
+                        "description": "收集到的趋势条目数"
+                },
+                "storage_stats": {
+                        "type": "object",
+                        "description": "落库统计 {total, added, updated, skipped}"
+                }
+        },)
 
         # 初始化内部状态
         self.resources: List[Resource] = []

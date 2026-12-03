@@ -63,7 +63,7 @@ src/
 ### BaseActor (`src/actors/base.py`)
 
 - 类属性：`actor_name` / `actor_description` / `mode`（`"browser"` 或 `"api"`）/ `run_schema`（run 初始化参数 schema：`{"url": {required, description, example} 或 None}` + `params`（与 action params_schema 同构）；缺省按 mode 推导 —— browser 要求 url、api 忽略 url。run 端点建连接前按它预检，缺必填直接 400；Web UI 运行弹层按它渲染表单）
-- `setup_actions()` 中 `register_action(name, handler, description, params_schema)` 注册业务 action
+- `setup_actions()` 中 `register_action(name, handler, description, params_schema, result_schema)` 注册业务 action（`result_schema`：返回值键 → {type, description}，暴露给 `GET /api/actors` 供 agent/MCP 做 outputSchema 映射；缺省只声明 `status` 键）
 - handler 签名：`async def handler(self, session, params) -> Dict`，返回至少含 `"status"`
 - 生命周期：`async def init(self, session, params)`（默认：有 url 则导航；可覆写做登录/搜索页跳转）、`async def cleanup(self, session)`（停止标志位；**不要**自己关 page，连接由 SessionManager 收）
 - create / status / close **不是** action：`run` 即 create，`GET /api/sessions/{sid}` 即 status，close 端点即 close

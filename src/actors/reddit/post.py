@@ -43,7 +43,37 @@ class RedditPostActor(BaseActor):
                      "description": "最大评论数量"}
                 ]
             }
-        )
+        ,
+    result_schema={
+                "status": {
+                        "type": "string",
+                        "description": "success | warning（页面加载但提取失败） | error"
+                },
+                "post": {
+                        "type": "object",
+                        "description": "帖子本体：{id, title, content, author, url, likes, comments_count, created_at}"
+                },
+                "extracted_comments_count": {
+                        "type": "integer",
+                        "description": "抓到的评论总数（全量已入库）"
+                },
+                "comments": {
+                        "type": "array",
+                        "description": "评论预览（前 10 条）"
+                },
+                "storage_stats": {
+                        "type": "object",
+                        "description": "落库统计 {total, added, updated, skipped}"
+                },
+                "message": {
+                        "type": "string",
+                        "description": "warning / error 时的说明"
+                },
+                "url": {
+                        "type": "string",
+                        "description": "访问的帖子 URL"
+                }
+        },)
 
         # 初始化内部状态
         self.resources: List[Resource] = []

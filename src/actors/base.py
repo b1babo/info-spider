@@ -68,7 +68,8 @@ class BaseActor:
         name: str,
         handler: ActionHandler,
         description: str = "",
-        params_schema: Optional[Dict[str, Any]] = None
+        params_schema: Optional[Dict[str, Any]] = None,
+        result_schema: Optional[Dict[str, Any]] = None
     ):
         """注册Action
 
@@ -76,12 +77,15 @@ class BaseActor:
             name: Action名称
             handler: Action处理函数（异步），签名 handler(session, params)
             description: Action描述
-            params_schema: 参数schema定义
+            params_schema: 输入参数schema定义
+            result_schema: 返回值schema定义（键 → {type, description}；暴露给 GET /actors 供
+                agent/MCP outputSchema 映射；缺省只声明公共的 status 键）
         """
         self._actions[name] = {
             "handler": handler,
             "description": description,
-            "schema": params_schema or {}
+            "schema": params_schema or {},
+            "result_schema": result_schema,
         }
         logger.debug(f"[{self.actor_name}] Registered action: {name}")
 
@@ -129,12 +133,15 @@ class BaseActor:
         return None
 
     def list_actions(self) -> List[Dict[str, Any]]:
-        """列出所有公开的业务 Actions"""
+        """列出所有公开的业务 Actions（params 输入 / result 输出，供 UI 与 MCP 映射）"""
         return [
             {
                 "name": name,
                 "description": info["description"],
-                "params": info["schema"]
+                "params": info["schema"],
+                "result": info["result_schema"] or {
+                    "status": {"type": "string", "description": "success | error"},
+                },
             }
             for name, info in self._actions.items()
         ]
