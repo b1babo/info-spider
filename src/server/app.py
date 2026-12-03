@@ -74,7 +74,7 @@ def create_app(config: AppConfig) -> FastAPI:
                 "profiles": "GET /api/profiles",
                 "create_profile": "POST /api/profiles  {name, mode, browser_host, port, browser_type} → 写回 config.yaml 并热加载",
                 "check_profile": "POST /api/profiles/{name}/check",
-                "resources": "GET /api/resources?platform=&actor=&q=&sort=&limit=&offset=",
+                "resources": "GET /api/resources?platform=&actor=&resource_type=&q=&author=&first_seen_after/before=&created_after/before=&min_likes=&min_views=&min_captures=&has_comments=&has_outputs=&sort=&limit=&offset=",
                 "resource_detail": "GET /api/resources/{pk}",
                 "stats": "GET /api/stats",
                 "stats_daily": "GET /api/stats/daily?days=30",

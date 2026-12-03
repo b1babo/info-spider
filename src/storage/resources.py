@@ -429,24 +429,79 @@ class ResourceStorage:
 
     async def query(self, platform: Optional[str] = None, actor: Optional[str] = None,
                     q: Optional[str] = None, sort: str = "last_seen",
-                    resource_type: Optional[str] = None,
+                    resource_type: Optional[str] = None, author: Optional[str] = None,
+                    first_seen_after: Optional[str] = None, first_seen_before: Optional[str] = None,
+                    created_after: Optional[str] = None, created_before: Optional[str] = None,
+                    min_likes: Optional[int] = None, min_views: Optional[int] = None,
+                    min_captures: Optional[int] = None,
+                    has_comments: Optional[bool] = None, has_outputs: Optional[bool] = None,
                     limit: int = 20, offset: int = 0) -> Dict[str, Any]:
         import asyncio
         return await asyncio.to_thread(
-            self._query_sync, platform, actor, q, sort, resource_type, limit, offset
+            self._query_sync,
+            platform=platform, actor=actor, q=q, sort=sort,
+            resource_type=resource_type, author=author,
+            first_seen_after=first_seen_after, first_seen_before=first_seen_before,
+            created_after=created_after, created_before=created_before,
+            min_likes=min_likes, min_views=min_views, min_captures=min_captures,
+            has_comments=has_comments, has_outputs=has_outputs,
+            limit=limit, offset=offset,
         )
 
-    def _query_sync(self, platform, actor, q, sort, resource_type, limit, offset) -> Dict[str, Any]:
+    @staticmethod
+    def _time_bound(value: Optional[str], is_before: bool) -> Optional[str]:
+        """时间边界归一：纯日期（YYYY-MM-DD）作上界时补到当天末尾，闭区间覆盖全天
+        （'...T10:00:00Z' <= '2026-12-03' 字符串比较为假，会漏掉当天数据）"""
+        if value and is_before and len(value) == 10:
+            return value + "T23:59:59Z"
+        return value
+
+    def _query_sync(self, platform, actor, q, sort, resource_type, author,
+                    first_seen_after, first_seen_before, created_after, created_before,
+                    min_likes, min_views, min_captures, has_comments, has_outputs,
+                    limit, offset) -> Dict[str, Any]:
         where, args = [], []
         if platform:
             where.append("platform=?"); args.append(platform)
         if actor:
             where.append("last_actor=?"); args.append(actor)
         if resource_type:
-            where.append("resource_type=?"); args.append(resource_type)
+            # 支持逗号分隔多选：resource_type=keyword,post → IN
+            types = [t.strip() for t in resource_type.split(",") if t.strip()]
+            if types:
+                where.append(f"resource_type IN ({','.join('?' * len(types))})")
+                args.extend(types)
         if q:
-            where.append("(resource_content LIKE ? OR description LIKE ? OR author_name LIKE ?)")
-            args.extend([f"%{q}%"] * 3)
+            where.append("(resource_content LIKE ? OR description LIKE ? OR author_name LIKE ? "
+                         "OR author_display_name LIKE ? OR hashtags LIKE ? OR resource_url LIKE ?)")
+            args.extend([f"%{q}%"] * 6)
+        if author:
+            where.append("(author_name LIKE ? OR author_display_name LIKE ?)")
+            args.extend([f"%{author}%"] * 2)
+        fs_after = self._time_bound(first_seen_after, False)
+        fs_before = self._time_bound(first_seen_before, True)
+        if fs_after:
+            where.append("first_seen_at >= ?"); args.append(fs_after)
+        if fs_before:
+            where.append("first_seen_at <= ?"); args.append(fs_before)
+        cr_after = self._time_bound(created_after, False)
+        cr_before = self._time_bound(created_before, True)
+        if cr_after:
+            where.append("resource_create_time >= ?"); args.append(cr_after)
+        if cr_before:
+            where.append("resource_create_time <= ?"); args.append(cr_before)
+        if min_likes is not None:
+            where.append("like_count >= ?"); args.append(min_likes)
+        if min_views is not None:
+            where.append("view_count >= ?"); args.append(min_views)
+        if min_captures is not None:
+            where.append("capture_count >= ?"); args.append(min_captures)
+        if has_comments is not None:
+            where.append("json_array_length(COALESCE(comment_ids, '[]')) > 0" if has_comments
+                         else "json_array_length(COALESCE(comment_ids, '[]')) = 0")
+        if has_outputs is not None:
+            where.append("json_array_length(COALESCE(output_ids, '[]')) > 0" if has_outputs
+                         else "json_array_length(COALESCE(output_ids, '[]')) = 0")
         where_sql = ("WHERE " + " AND ".join(where)) if where else ""
 
         order = {

@@ -31,6 +31,10 @@ export function Library() {
   const [qInput, setQInput] = useState("");
   const [q, setQ] = useState("");
   const [sort, setSort] = useState(SORTS.some(s => s.id === spSort) ? spSort! : "last_seen");
+  const [fsFrom, setFsFrom] = useState("");   // 高级筛选：入库时间范围（date input）
+  const [fsTo, setFsTo] = useState("");
+  const [hasOut, setHasOut] = useState(false); // 谱系维度：只看有产出/评论的资源
+  const [hasCmt, setHasCmt] = useState(false);
   const [offset, setOffset] = useState(0);
 
   useEffect(() => {
@@ -40,8 +44,10 @@ export function Library() {
 
   const page = useApi(
     () => api.resources({ platform: platform || undefined, resource_type: resourceType || undefined,
-                          q: q || undefined, sort, limit: LIMIT, offset }),
-    [platform, resourceType, q, sort, offset],
+                          q: q || undefined, sort, limit: LIMIT, offset,
+                          first_seen_after: fsFrom || undefined, first_seen_before: fsTo || undefined,
+                          has_outputs: hasOut || undefined, has_comments: hasCmt || undefined }),
+    [platform, resourceType, q, sort, offset, fsFrom, fsTo, hasOut, hasCmt],
   );
   const items = page.data?.items ?? [];
   const total = page.data?.total ?? 0;
@@ -80,7 +86,9 @@ export function Library() {
         <div className="topbar-actions">
           <ExportMenu
             filters={{ platform: platform || undefined, resource_type: resourceType || undefined,
-                       q: q || undefined, sort }}
+                       q: q || undefined, sort,
+                       first_seen_after: fsFrom || undefined, first_seen_before: fsTo || undefined,
+                       has_outputs: hasOut || undefined, has_comments: hasCmt || undefined }}
             count={total} />
         </div>
       </div>
@@ -113,12 +121,32 @@ export function Library() {
               onChange={e => setQInput(e.target.value)} />
           </div>
         </div>
+        {/* —— 高级筛选行：入库时间范围 + 谱系维度（对应 API first_seen_after/before · has_outputs/has_comments）—— */}
+        <div className="filterbar" style={{ borderTop: "1px dashed var(--border)", paddingTop: 10 }}>
+          <span className="filter-label">入库时间</span>
+          <input type="date" className="date-input" value={fsFrom}
+                 onChange={e => { setFsFrom(e.target.value); setOffset(0); }} />
+          <span className="filter-label">至</span>
+          <input type="date" className="date-input" value={fsTo}
+                 onChange={e => { setFsTo(e.target.value); setOffset(0); }} />
+          <div className="filter-sep"></div>
+          <button className={"chip-toggle" + (hasOut ? " on" : "")} title="只看产出过其他资源的（词谱系中的父资源）"
+                  onClick={() => { setHasOut(!hasOut); setOffset(0); }}>有产出</button>
+          <button className={"chip-toggle" + (hasCmt ? " on" : "")} title="只看挂有评论的资源"
+                  onClick={() => { setHasCmt(!hasCmt); setOffset(0); }}>有评论</button>
+          {(fsFrom || fsTo || hasOut || hasCmt) && (
+            <button className="btn ghost" style={{ height: 26, fontSize: 12, marginLeft: "auto" }}
+                    onClick={() => { setFsFrom(""); setFsTo(""); setHasOut(false); setHasCmt(false); setOffset(0); }}>
+              清除筛选
+            </button>
+          )}
+        </div>
 
         {page.error ? <ErrorState error={page.error} onRetry={page.reload} />
           : !page.data ? <Loading />
           : items.length === 0 ? (
             <Empty icon={<IconDatabase size={26} />}>
-              没有匹配的资源{q || platform || resourceType ? " · 换个筛选条件试试" : " · 运行一个能力开始采集"}
+              没有匹配的资源{q || platform || resourceType || fsFrom || fsTo || hasOut || hasCmt ? " · 换个筛选条件试试" : " · 运行一个能力开始采集"}
             </Empty>
           ) : (
             <>

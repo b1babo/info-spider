@@ -11,6 +11,10 @@ export type ExportFilters = {
   resource_type?: string;
   q?: string;
   sort?: string;
+  first_seen_after?: string;
+  first_seen_before?: string;
+  has_outputs?: boolean;
+  has_comments?: boolean;
 };
 
 const CSV_COLS = [

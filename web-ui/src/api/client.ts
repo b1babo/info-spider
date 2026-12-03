@@ -34,7 +34,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return (await resp.json()) as T;
 }
 
-function qs(params: Record<string, string | number | undefined>): string {
+function qs(params: Record<string, string | number | boolean | undefined>): string {
   const u = new URLSearchParams();
   for (const [k, v] of Object.entries(params)) {
     if (v !== undefined && v !== "") u.set(k, String(v));
@@ -75,7 +75,12 @@ export const api = {
 
   // ---- data ----
   resources: (params: {
-    platform?: string; actor?: string; resource_type?: string; q?: string;
+    platform?: string; actor?: string; resource_type?: string;
+    q?: string; author?: string;
+    first_seen_after?: string; first_seen_before?: string;
+    created_after?: string; created_before?: string;
+    min_likes?: number; min_views?: number; min_captures?: number;
+    has_comments?: boolean; has_outputs?: boolean;
     sort?: string; limit?: number; offset?: number;
   }) => request<Paged<ResourceSummary>>(`/api/resources${qs(params)}`),
   resource: (pk: number | string) => request<ResourceDetail>(`/api/resources/${pk}`),

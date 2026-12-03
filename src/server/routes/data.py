@@ -15,8 +15,18 @@ router = APIRouter(tags=["data"])
 async def query_resources(
     platform: Optional[str] = Query(None, description="平台 slug：x / reddit / product_hunt ..."),
     actor: Optional[str] = Query(None, description="能力名过滤"),
-    resource_type: Optional[str] = Query(None),
-    q: Optional[str] = Query(None, description="内容/作者关键词"),
+    resource_type: Optional[str] = Query(None, description="类型，逗号分隔多选：keyword,post,article"),
+    q: Optional[str] = Query(None, description="关键词，命中内容/描述/作者/标签/URL"),
+    author: Optional[str] = Query(None, description="作者名/显示名（模糊）"),
+    first_seen_after: Optional[str] = Query(None, description="入库时间下界（ISO 日期，含）"),
+    first_seen_before: Optional[str] = Query(None, description="入库时间上界（ISO 日期，含当天）"),
+    created_after: Optional[str] = Query(None, description="发布时间下界（ISO 日期，含）"),
+    created_before: Optional[str] = Query(None, description="发布时间上界（ISO 日期，含当天）"),
+    min_likes: Optional[int] = Query(None, ge=0, description="点赞门槛"),
+    min_views: Optional[int] = Query(None, ge=0, description="浏览门槛"),
+    min_captures: Optional[int] = Query(None, ge=1, description="捕获次数门槛（重复抓取过的）"),
+    has_comments: Optional[bool] = Query(None, description="只看有/无评论的资源"),
+    has_outputs: Optional[bool] = Query(None, description="只看有/无产出的资源"),
     sort: str = Query("last_seen", pattern="^(last_seen|created|likes|views)$"),
     limit: int = Query(20, ge=1, le=200),
     offset: int = Query(0, ge=0),
@@ -24,7 +34,12 @@ async def query_resources(
 ):
     return await storage.resources.query(
         platform=platform, actor=actor, q=q, sort=sort,
-        resource_type=resource_type, limit=limit, offset=offset,
+        resource_type=resource_type, author=author,
+        first_seen_after=first_seen_after, first_seen_before=first_seen_before,
+        created_after=created_after, created_before=created_before,
+        min_likes=min_likes, min_views=min_views, min_captures=min_captures,
+        has_comments=has_comments, has_outputs=has_outputs,
+        limit=limit, offset=offset,
     )
 
 
