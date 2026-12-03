@@ -120,7 +120,7 @@ export function Overview() {
           </div>
           <div style={{ marginTop: 8 }}>
             {runs.data
-              ? <RunsTable runs={runs.data.items} limit={8} />
+              ? <RunsTable runs={runs.data.items} limit={8} compact />
               : <Loading />}
           </div>
         </div>

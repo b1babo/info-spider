@@ -1,4 +1,4 @@
-// 资源详情：谱系（父 → 本资源 → 产出 → 评论）+ 指标 + 增长历史 + 原始 JSON + 删除
+// 资源详情：谱系（父 → 本资源 → 产出 → 评论）+ 相关链接 + 指标 + 增长历史 + 原始 JSON + 删除
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api } from "../api/client";
@@ -9,8 +9,8 @@ import { fmtNum, fmtDate, fmtTime } from "../lib/format";
 import { Loading, ErrorState, Empty, CopyButton, ConfirmDialog } from "../components/ui";
 import { HistoryChart } from "../components/charts";
 import { useToast } from "../components/Toast";
-import { IconBack, IconExternal, IconHeart, IconTrash } from "../components/icons";
-import type { ResourceSummary } from "../api/types";
+import { IconBack, IconExternal, IconHeart, IconReply, IconTrash } from "../components/icons";
+import type { ResourceSummary, ResourceLink } from "../api/types";
 
 /** 谱系区块里的可跳转资源行 */
 function LineageRow({ r }: { r: ResourceSummary }) {
@@ -24,6 +24,48 @@ function LineageRow({ r }: { r: ResourceSummary }) {
       <span className="lr-content">{text}</span>
       {r.author?.name && <span className="sub">@{r.author.name}</span>}
     </Link>
+  );
+}
+
+/** 相关链接（raw.resource_links）：按 type 分桶——外链/视频/溯源 = 列表行（直达），image = 缩略图网格（点开原图） */
+const RL_LABEL: Record<string, string> = {
+  link: "外部链接", image: "图片", video: "视频",
+  quoted_tweet: "引用推文", retweeted_tweet: "转推来源", conversation_thread: "话题串",
+};
+
+function ResourceLinks({ links }: { links: ResourceLink[] }) {
+  const images = links.filter(l => l.type === "image" && l.url);
+  const rows = links.filter(l => l.type !== "image" && l.url);
+  const host = (u: string) => { try { return new URL(u).host; } catch { return u; } };
+  return (
+    <div className="rl-wrap">
+      {rows.length > 0 && (
+        <div className="rl-list">
+          {rows.map((l, i) => {
+            // 溯源类（引用/转推/话题串）显示来源作者（推文链图标），其余显示域名（外链图标）
+            const traced = l.type !== "link";
+            const label = l.author ? `@${l.author}` : host(l.url);
+            return (
+              <a className="rl-row" key={i} href={l.url} target="_blank" rel="noreferrer" title={l.url}>
+                <span className="rl-ico">{traced ? <IconReply size={12} /> : <IconExternal size={12} />}</span>
+                <span className="badge ghost">{RL_LABEL[l.type] ?? l.type}</span>
+                <span className="rl-txt mono">{label}</span>
+              </a>
+            );
+          })}
+        </div>
+      )}
+      {images.length > 0 && (
+        <div className="rl-thumbs">
+          {images.map((l, i) => (
+            <a key={i} href={l.url} target="_blank" rel="noreferrer" title={l.author || "图片"}>
+              <img className="rl-thumb" src={l.url} alt={l.author || "图片"}
+                   loading="lazy" onError={e => { (e.target as HTMLImageElement).style.display = "none"; }} />
+            </a>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -132,6 +174,7 @@ export function ResourceDetail() {
   const author = r.author?.display_name || r.author?.name;
   const conditions = Object.entries(r.conditions ?? {});
   const hasHistory = (r.history?.length ?? 0) > 0;
+  const rlinks = ((r.raw as { resource_links?: ResourceLink[] }).resource_links ?? []).filter(l => l.url);
 
   return (
     <div className="view-wrap fade-in" data-screen-label="资源详情">
@@ -190,6 +233,14 @@ export function ResourceDetail() {
               <Empty>暂无关联资源（输入只是导航地址时不建档）</Empty>
             )}
           </div>
+
+          {/* —— 相关链接（resource_links）：正文外链 / 图片 / 视频 / 溯源推文 —— */}
+          {rlinks.length > 0 && (
+            <div className="detail-sec">
+              <div className="sec-label">相关链接 · {rlinks.length} 条</div>
+              <ResourceLinks links={rlinks} />
+            </div>
+          )}
 
           {(r.comments?.length ?? 0) > 0 && (
             <div className="detail-sec">

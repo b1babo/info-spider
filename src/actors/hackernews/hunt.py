@@ -16,7 +16,7 @@ from urllib.parse import quote
 
 from src.actors.base import BaseActor
 from src.api_client import build_api_client
-from src.models import Analytics, Resource, keyword_id
+from src.models import Analytics, Resource, ResourceLink, keyword_id
 
 logger = logging.getLogger(__name__)
 
@@ -138,14 +138,18 @@ class HackerNewsActor(BaseActor):
 
     def _parse_story(self, hit: Dict[str, Any], rank: int = 0,
                      conditions: Dict[str, Any] = None) -> Resource:
-        """Algolia hit → post 资源（points=likes、num_comments=replies）"""
+        """Algolia hit → post 资源（points=likes、num_comments=replies）。
+
+        resource_url 恒指 HN 讨论页（帖子本体在 HN，与 reddit post 同构）；
+        帖子指向的外部文章是"正文外链" → resource_links（twitter entities 同构归一）"""
         object_id = str(hit.get("objectID", ""))
-        # story 本体地址：有外链指外链（与 PH 产品指向产品官网同构），Ask/Show HN 无外链落 item 页
         discussion_url = f"https://news.ycombinator.com/item?id={object_id}"
+        ext_url = (hit.get("url") or "").strip()
+        links = [ResourceLink(type="link", url=ext_url, expanded_url=ext_url)] if ext_url else []
         return Resource(
             id=object_id,
             resource_type="post",
-            resource_url=hit.get("url") or discussion_url,
+            resource_url=discussion_url,
             resource_content=hit.get("title") or "",
             description=_strip_html(hit.get("story_text") or "")[:500],
             resource_author_name=hit.get("author") or "",
@@ -156,6 +160,7 @@ class HackerNewsActor(BaseActor):
                 reply_count=int(hit.get("num_comments") or 0),
                 rank=rank,  # 仅搜索结果有排位（SERP rank），热榜恒 0
             ),
+            resource_links=links,
             conditions=conditions or {},
         )
 
@@ -257,10 +262,13 @@ class HackerNewsActor(BaseActor):
             for c in (data.get("children") or [])
             if budget[0] > 0
         ]
+        item_url = f"https://news.ycombinator.com/item?id={item_id}"
+        ext_url = (data.get("url") or "").strip()
+        links = [ResourceLink(type="link", url=ext_url, expanded_url=ext_url)] if ext_url else []
         story = Resource(
             id=str(data.get("id", item_id)),
             resource_type="post",
-            resource_url=data.get("url") or f"https://news.ycombinator.com/item?id={item_id}",
+            resource_url=item_url,  # 帖子本体 = HN 讨论页；外部文章是正文外链 → resource_links
             resource_content=data.get("title") or "",
             description=_strip_html(data.get("text") or "")[:500],
             resource_author_name=data.get("author") or "",
@@ -270,6 +278,7 @@ class HackerNewsActor(BaseActor):
                 like_count=int(data.get("points") or 0),
                 reply_count=len(comments),
             ),
+            resource_links=links,
             comment_resource=comments,
         )
         self.story_count += 1

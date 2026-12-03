@@ -136,6 +136,14 @@ export interface AnalyticsSnapshot {
   rank: number;
 }
 
+/** 正文内链接实体（raw.resource_links）：type=link 外链 / image 图片 / video 视频 / quoted_tweet 等溯源推文 */
+export interface ResourceLink {
+  type: string;      // link | image | video | quoted_tweet | retweeted_tweet | conversation_thread
+  url: string;      // 主地址（图片 CDN / 最高码率 mp4 / 展开后外链 / 溯源推文地址）
+  expanded_url: string;
+  author: string;    // 溯源条目的来源作者（非溯源为空）
+}
+
 export interface ResourceDetail extends ResourceSummary {
   raw: Record<string, unknown>;
   history: AnalyticsSnapshot[];
