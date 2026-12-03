@@ -119,7 +119,7 @@ class GoogleSearchActor(BaseActor):
     actor_name = "google_search_actor"
     actor_description = "Google 搜索结果抓取（浏览器模式）"
     mode = "browser"
-    # run 初始化：query 为主输入（也可直接给搜索结果 URL）；hl/gl 为地区×语言提示
+    # run 初始化：query 为主输入（也可直接给搜索结果 URL），二选一必填；hl/gl 为地区×语言提示
     run_schema = {
         "url": {"required": False, "description": "Google 搜索结果 URL（与 query 二选一，优先 query）"},
         "params": [
@@ -127,6 +127,7 @@ class GoogleSearchActor(BaseActor):
             {"name": "hl", "type": "string", "required": False, "description": "界面语言（如 zh-cn）"},
             {"name": "gl", "type": "string", "required": False, "description": "地区（如 US）"},
         ],
+        "requires_any": ["query", "url"],
     }
 
     # Google 搜索 URL

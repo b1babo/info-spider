@@ -31,6 +31,8 @@ export interface ActionInfo {
 /** run 初始化的 url 规格（url=null 表示该 actor 不用 URL，如固定导航/纯 API） */
 export interface RunUrlSpec {
   required?: boolean;
+  /** 语义固定的入口页：输入框预填，init 缺省回退到它 → 可零参数运行 */
+  default?: string;
   description?: string;
   example?: string;
 }
@@ -39,6 +41,8 @@ export interface RunUrlSpec {
 export interface RunSchema {
   url: RunUrlSpec | null;
   params: ActionParam[];
+  /** 列出的 url/params 至少提供一个（如 search 系的 ["query", "url"]） */
+  requires_any?: string[];
 }
 
 export interface ActorInfo {

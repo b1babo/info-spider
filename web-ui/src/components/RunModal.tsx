@@ -17,7 +17,7 @@ export function RunModal({ actor, profiles, onClose, onRun }: {
   const [profile, setProfile] = useState<string | null>(
     compat.length === 1 ? compat[0].name : null,
   );
-  const [url, setUrl] = useState("");
+  const [url, setUrl] = useState(actor.run?.url?.default ?? "");
   const [form, setForm] = useState<FormState>(() => paramDefaults(actor.run?.params ?? []));
   const [busy, setBusy] = useState(false);
 
@@ -25,7 +25,10 @@ export function RunModal({ actor, profiles, onClose, onRun }: {
   const rs: RunSchema = actor.run ?? { url: { required: actor.mode === "browser" }, params: [] };
   const urlRequired = rs.url != null && rs.url.required !== false;
   const missing = missingRequired(rs.params, form);
-  const canRun = profile !== null && (!urlRequired || url.trim() !== "") && missing.length === 0;
+  // requires_any：组内 url/params 至少提供一个（如 search 系 query/url 二选一）
+  const anyMissing = (rs.requires_any?.length ?? 0) > 0 && !rs.requires_any!.some(n =>
+    n === "url" ? url.trim() !== "" : form[n] !== undefined && form[n] !== "");
+  const canRun = profile !== null && (!urlRequired || url.trim() !== "") && missing.length === 0 && !anyMissing;
 
   const submit = async () => {
     if (!profile) return;
@@ -82,7 +85,7 @@ export function RunModal({ actor, profiles, onClose, onRun }: {
             <div className="pick-label" style={{ marginBottom: 8 }}>目标 URL{rs.url == null || !urlRequired ? "（可选）" : ""}</div>
             {rs.url != null ? (
               <>
-                <input className="input mono" placeholder={rs.url.example ?? "https://…"}
+                <input className="input mono" placeholder={rs.url.example ?? rs.url.default ?? "https://…"}
                   value={url} onChange={e => setUrl(e.target.value)}
                   onKeyDown={e => { if (e.key === "Enter" && canRun && !busy) submit(); }} />
                 <div className="card-hint" style={{ marginTop: 6 }}>
@@ -94,13 +97,18 @@ export function RunModal({ actor, profiles, onClose, onRun }: {
               <div className="card-hint">该 actor 不需要 URL（init 自动导航固定页面 / 纯 API 模式）</div>
             )}
           </div>
-          {(rs.params.length > 0 || missing.length > 0) && (
+          {(rs.params.length > 0 || missing.length > 0 || anyMissing) && (
             <div>
               <div className="pick-label" style={{ marginBottom: 8 }}>初始化参数</div>
               <ParamForm specs={rs.params} form={form} onChange={setForm} />
               {missing.length > 0 && (
                 <div className="card-hint" style={{ color: "var(--red)", marginTop: 6 }}>
                   必填参数未填：{missing.map(p => p.name).join(", ")}
+                </div>
+              )}
+              {anyMissing && (
+                <div className="card-hint" style={{ color: "var(--red)", marginTop: 6 }}>
+                  {rs.requires_any!.join(" 与 ")} 至少提供一个
                 </div>
               )}
             </div>

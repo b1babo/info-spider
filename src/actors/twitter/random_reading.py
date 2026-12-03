@@ -21,9 +21,10 @@ class TwitterRandomReadingActor(BaseActor):
     actor_name = "twitter_random_reading_actor"
     actor_description = "Twitter/X首页随机推荐Actor"
     mode = "browser"
-    # run 初始化：登录态下的时间线/首页（随机阅读从这里出发）
+    # run 初始化：登录态下的时间线/首页（语义固定，缺省 x.com/home，可不传）
     run_schema = {
-        "url": {"required": True, "description": "时间线/首页 URL", "example": "https://x.com/home"},
+        "url": {"required": False, "default": "https://x.com/home",
+                "description": "时间线/首页 URL（缺省 x.com/home，可传任意时间线页面）"},
         "params": [],
     }
 
@@ -84,8 +85,8 @@ class TwitterRandomReadingActor(BaseActor):
     # ===== 生命周期 =====
 
     async def init(self, session, params: Dict[str, Any]) -> Dict[str, Any]:
-        """会话初始化：导航到首页（url 随 run 传入）"""
-        url = params.get('url') or session.url
+        """会话初始化：导航到首页时间线（url 缺省 x.com/home）"""
+        url = params.get('url') or session.url or "https://x.com/home"
         await self.action_intercept_response(session, {"enable": True})
 
         logger.info(f"Navigating to: {url}")

@@ -22,9 +22,10 @@ class TwitterTrendingActor(BaseActor):
     actor_name = "twitter_trending_actor"
     actor_description = "Twitter/X趋势页面操作Actor"
     mode = "browser"
-    # run 初始化：趋势页（语义固定，通常是 explore/trending）
+    # run 初始化：趋势页（语义固定，缺省 explore/trending，可不传）
     run_schema = {
-        "url": {"required": True, "description": "趋势页 URL", "example": "https://x.com/explore/trending"},
+        "url": {"required": False, "default": "https://x.com/explore/trending",
+                "description": "趋势页 URL（缺省 x.com/explore/trending）"},
         "params": [],
     }
 
@@ -91,13 +92,8 @@ class TwitterTrendingActor(BaseActor):
     # ===== 生命周期 =====
 
     async def init(self, session, params: Dict[str, Any]) -> Dict[str, Any]:
-        """会话初始化：导航到趋势页面（url 随 run 传入）"""
-        url = params.get('url') or session.url
-        if not url:
-            return {
-                "status": "error",
-                "message": "Missing required parameter: url (not found in run params)"
-            }
+        """会话初始化：导航到趋势页面（url 缺省 x.com/explore/trending）"""
+        url = params.get('url') or session.url or "https://x.com/explore/trending"
 
         # 先启用响应拦截（在导航之前）
         self._response_handler_registered = False

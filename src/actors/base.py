@@ -32,8 +32,10 @@ class BaseActor:
     # 运行模式：browser（需要连接浏览器）/ api（纯 HTTP 请求）
     mode: str = "browser"
     # run 初始化参数 schema（None → 按 mode 推导默认；子类覆写以精确描述 url 语义与 init 参数）：
-    # {"url": {"required": bool, "description": str, "example": str} 或 None（表示本 actor 不用 url）,
-    #  "params": [{name, type, required, default, description}, ...]}（params 与 action 的 params_schema 同构）
+    # {"url": {"required": bool, "default": str, "description": str, "example": str} 或 None（表示本 actor 不用 url）,
+    #  "params": [{name, type, required, default, description}, ...],   （与 action 的 params_schema 同构）
+    #  "requires_any": [name, ...]}   （列出的 url/params 至少提供一个，如 search 系的 ["query", "url"]）
+    # url.default = 语义固定的入口页（如 x.com/home），init 缺省回退到它 → agent 可零参数运行
     run_schema: Optional[Dict[str, Any]] = None
 
     def __init__(self):
@@ -130,6 +132,9 @@ class BaseActor:
                 if p.get("description"):
                     msg += f"（{p['description']}）"
                 return msg
+        any_names = schema.get("requires_any") or []
+        if any_names and not any(params.get(n) or (n == "url" and url) for n in any_names):
+            return f"{' 与 '.join(any_names)} 至少提供一个"
         return None
 
     def list_actions(self) -> List[Dict[str, Any]]:
