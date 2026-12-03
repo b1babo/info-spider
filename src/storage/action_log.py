@@ -67,3 +67,28 @@ class ActionLog:
         return await asyncio.to_thread(
             self._query_sync, session_id, actor, action, limit, offset
         )
+
+    def _history_sync(self, limit, offset):
+        """按 session_id 聚合的历史会话视图（session 本身不持久化，执行记录在）"""
+        with self.db.lock:
+            cur = self.db.conn.cursor()
+            rows = cur.execute(
+                "SELECT session_id, MAX(actor) AS actor, COUNT(*) AS run_count, "
+                "MIN(started_at) AS first_run_at, MAX(started_at) AS last_run_at, "
+                "SUM(COALESCE(total, 0)) AS total_collected, "
+                "SUM(COALESCE(added, 0)) AS total_added, "
+                "SUM(COALESCE(skipped, 0)) AS total_skipped, "
+                "SUM(CASE WHEN status = 'error' THEN 1 ELSE 0 END) AS error_count "
+                "FROM action_runs GROUP BY session_id "
+                "ORDER BY MAX(started_at) DESC, session_id LIMIT ? OFFSET ?",
+                (limit, offset),
+            ).fetchall()
+            total = cur.execute(
+                "SELECT COUNT(DISTINCT session_id) AS n FROM action_runs"
+            ).fetchone()["n"]
+            cur.close()
+        return {"items": [dict(r) for r in rows], "total": total, "limit": limit, "offset": offset}
+
+    async def history(self, limit: int = 50, offset: int = 0):
+        import asyncio
+        return await asyncio.to_thread(self._history_sync, limit, offset)

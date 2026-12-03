@@ -62,3 +62,13 @@ async def actions_log(
     return await storage.action_log.query(
         session_id=session_id, actor=actor, action=action, limit=limit, offset=offset
     )
+
+
+@router.get("/sessions-history")
+async def sessions_history(
+    limit: int = Query(50, ge=1, le=500),
+    offset: int = Query(0, ge=0),
+    storage: Storage = Depends(get_storage),
+):
+    """历史会话：action_runs 按 session_id 聚合（session 本身不持久化，重启后仍可查执行历史）"""
+    return await storage.action_log.history(limit=limit, offset=offset)

@@ -138,6 +138,19 @@ export interface ActionRun {
   params?: Record<string, unknown>;
 }
 
+/** GET /sessions-history：action_runs 按 session_id 聚合（历史会话，只读） */
+export interface SessionHistoryItem {
+  session_id: string;
+  actor: string;
+  run_count: number;
+  first_run_at: string; // ISO UTC
+  last_run_at: string; // ISO UTC
+  total_collected: number;
+  total_added: number;
+  total_skipped: number;
+  error_count: number;
+}
+
 export interface RunRequest {
   profile?: string;
   url?: string;

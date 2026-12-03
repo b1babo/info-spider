@@ -1,21 +1,26 @@
-// 会话列表：4s 轮询；行点击进详情 /sessions/{sid}
+// 会话列表：活跃会话（4s 轮询，可操作）+ 历史会话（action_runs 聚合，只读）；行点击进详情 /sessions/{sid}
 import { useNavigate } from "react-router-dom";
 import { api } from "../api/client";
-import { usePoll } from "../hooks/useApi";
+import { useApi, usePoll } from "../hooks/useApi";
 import { Badge, Empty, Loading, ErrorState, SessionId } from "../components/ui";
 import { IconTasks, IconArrowRight } from "../components/icons";
-import { fmtUptime } from "../lib/format";
+import { fmtUptime, fmtDate, fmtTime } from "../lib/format";
 
 export function Sessions() {
   const nav = useNavigate();
   const page = usePoll(() => api.sessions(), [], 3000);
+  const history = useApi(() => api.sessionsHistory(100), []);
+
+  const activeIds = new Set(page.data?.sessions.map(s => s.session_id) ?? []);
+  // 历史区排除仍在活跃列表里的（它们在上表可操作）
+  const historyItems = history.data?.items.filter(h => !activeIds.has(h.session_id)) ?? [];
 
   return (
     <div className="view-wrap fade-in" data-screen-label="会话">
       <div className="topbar">
         <div>
           <div className="topbar-title">会话</div>
-          <div className="topbar-sub">actor 的一次运行实例 = actor + profile + 初始化参数 · 不持久化，重启即失效</div>
+          <div className="topbar-sub">actor 的一次运行实例 = actor + profile + 初始化参数 · 活跃会话不持久化（重启即失效），历史记录落库无损</div>
         </div>
         {page.data && (
           <div className="topbar-actions">
@@ -50,6 +55,58 @@ export function Sessions() {
                       </td>
                       <td className="num" style={{ textAlign: "right" }}>{s.actions_done.length}</td>
                       <td className="sub">{fmtUptime(s.uptime_seconds)}</td>
+                      <td style={{ color: "var(--text-3)" }}><IconArrowRight size={14} /></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+      </div>
+
+      {/* 历史会话：session 本身不持久化，但 action_runs 落库，重启后仍可查 */}
+      <div className="card" style={{ marginTop: 14 }}>
+        <div className="card-head">
+          <div>
+            <div className="card-title">历史会话</div>
+            <div className="card-hint">来自 action_runs 按 session 聚合 · 服务器重启后仍在 · 点击查看执行明细</div>
+          </div>
+          {history.data && (
+            <div className="topbar-actions">
+              <Badge tone="off">{history.data.total} 个历史会话</Badge>
+            </div>
+          )}
+        </div>
+        {history.error ? <div style={{ padding: "0 20px 16px" }}><ErrorState error={history.error} onRetry={history.reload} /></div>
+          : !history.data ? <Loading />
+          : historyItems.length === 0 ? (
+            <div style={{ padding: "0 20px 16px" }}><Empty>还没有历史记录</Empty></div>
+          ) : (
+            <div className="tbl-wrap">
+              <table className="tbl">
+                <thead>
+                  <tr>
+                    <th>Session</th><th>能力</th>
+                    <th style={{ textAlign: "right" }}>执行轮次</th>
+                    <th style={{ textAlign: "right" }}>抓取</th>
+                    <th style={{ textAlign: "right" }}>入库</th>
+                    <th style={{ textAlign: "right" }}>失败</th>
+                    <th>首次运行</th><th>最近活动</th><th></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {historyItems.map(h => (
+                    <tr key={h.session_id} className="rowlink" onClick={() => nav(`/sessions/${h.session_id}`)}>
+                      <td onClick={e => e.stopPropagation()}><SessionId sid={h.session_id} /></td>
+                      <td><span className="mono" style={{ fontSize: 12, fontWeight: 600 }}>{h.actor}</span></td>
+                      <td className="num" style={{ textAlign: "right" }}>{h.run_count}</td>
+                      <td className="num" style={{ textAlign: "right" }}>{h.total_collected}</td>
+                      <td className="num" style={{ textAlign: "right", color: h.total_added > 0 ? "var(--green, var(--accent))" : undefined }}>+{h.total_added}</td>
+                      <td className="num" style={{ textAlign: "right", color: h.error_count > 0 ? "var(--red)" : undefined }}>
+                        {h.error_count > 0 ? h.error_count : "—"}
+                      </td>
+                      <td className="sub">{fmtDate(h.first_run_at)} {fmtTime(h.first_run_at)}</td>
+                      <td className="sub">{fmtDate(h.last_run_at)} {fmtTime(h.last_run_at)}</td>
                       <td style={{ color: "var(--text-3)" }}><IconArrowRight size={14} /></td>
                     </tr>
                   ))}

@@ -1,7 +1,7 @@
 // 轻量 fetch 客户端：统一 /api 前缀、错误语义（非 2xx 的 detail 抛 ApiError）
 import type {
   ActionRun, ActorInfo, Paged, ProfileInfo, ResourceDetail, ResourceSummary,
-  RunRequest, SessionInfo, Stats, DailySeries,
+  RunRequest, SessionHistoryItem, SessionInfo, Stats, DailySeries,
 } from "./types";
 
 export class ApiError extends Error {
@@ -78,4 +78,6 @@ export const api = {
     session_id?: string; actor?: string; action?: string;
     limit?: number; offset?: number;
   }) => request<Paged<ActionRun>>(`/api/actions-log${qs(params)}`),
+  sessionsHistory: (limit = 100) =>
+    request<Paged<SessionHistoryItem>>(`/api/sessions-history${qs({ limit })}`),
 };

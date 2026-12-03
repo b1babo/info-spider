@@ -67,6 +67,7 @@ def create_app(config: AppConfig) -> FastAPI:
                 "actor_detail": "GET /api/actors/{actor}",
                 "run": "POST /api/actors/{actor}/run  {profile, url, params} → session_id",
                 "sessions": "GET /api/sessions",
+                "sessions_history": "GET /api/sessions-history?limit=50  （action_runs 按 session 聚合）",
                 "invoke": "POST /api/sessions/{sid}/actions/{action}  {params}",
                 "close": "POST /api/sessions/{sid}/close",
                 "discard": "DELETE /api/sessions/{sid}",

@@ -26,7 +26,7 @@ export function SessionDetail() {
   const [result, setResult] = useState<string | null>(null);
 
   const runs = useApi(
-    () => (sid ? api.actionsLog({ session_id: sid, limit: 50 }) : Promise.resolve(null)),
+    () => (sid ? api.actionsLog({ session_id: sid, limit: 200 }) : Promise.resolve(null)),
     [sid, sess.data?.actions_done.length],
   );
 
@@ -104,10 +104,48 @@ export function SessionDetail() {
     return `curl -X POST http://127.0.0.1:7666/api/sessions/${sid}/actions/${actionName || "{action}"} \\\n  -H "Content-Type: application/json" \\\n  -d '${body}'`;
   };
 
+  // 会话不在内存（重启失效 / 从未存在）：action_runs 落库仍在 → 只读历史视图
   if (gone) {
+    const items = runs.data?.items ?? [];
+    const actor = items[0]?.actor;
+    const totalAdded = items.reduce((n, r) => n + (r.added ?? 0), 0);
+    const errCount = items.filter(r => r.status === "error").length;
     return (
       <div className="view-wrap fade-in" data-screen-label="会话详情">
-        <div className="card"><Empty>会话不存在或服务器已重启（会话不持久化）· <Link to="/sessions" style={{ color: "var(--accent)" }}>返回会话列表</Link></Empty></div>
+        <div className="topbar">
+          <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
+            <Link to="/sessions" className="btn ghost" style={{ display: "inline-flex", alignItems: "center", gap: 5, flex: "none" }}>
+              <IconBack size={14} />会话
+            </Link>
+            {actor && <span className="mono" style={{ fontWeight: 650, fontSize: 14 }}>{actor}</span>}
+            <Badge tone="off">历史会话</Badge>
+          </div>
+          <div className="topbar-actions"><SessionId sid={sid!} /></div>
+        </div>
+
+        <div className="card" style={{ marginBottom: 14 }}>
+          <Empty>
+            活跃会话已失效（服务器重启，会话不持久化）· 下方为落库的执行历史，采集的数据无损，可在「资源库」查看
+          </Empty>
+        </div>
+
+        <div className="card">
+          <div className="card-head">
+            <div>
+              <div className="card-title">执行历史{items.length > 0 ? ` · ${items.length} 轮` : ""}</div>
+              <div className="card-hint">来自 action_runs（按 session_id 检索，只读）</div>
+            </div>
+            <div className="topbar-actions">
+              <Badge tone="run">入库 +{totalAdded}</Badge>
+              {errCount > 0 && <Badge tone="off">{errCount} 次失败</Badge>}
+            </div>
+          </div>
+          <div style={{ padding: "0 20px 16px" }}>
+            {runs.data
+              ? items.length > 0 ? <RunsTable runs={items} compact /> : <Empty>没有找到该会话的执行记录</Empty>
+              : <Loading />}
+          </div>
+        </div>
       </div>
     );
   }
