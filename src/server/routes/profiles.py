@@ -5,12 +5,20 @@ from fastapi import APIRouter, Depends
 
 from src.config import DEFAULT_CONFIG_PATH, append_profile_to_config, update_profile_in_config
 from src.models import Profile
+from src.browser.paths import resolve_browser_exe
 from src.server.deps import get_profiles
 from src.profiles.manager import ProfileManager
 from src.server import errors
 from src.server.schemas import CreateProfileRequest, ProfilesResponse, UpdateProfileRequest
 
 router = APIRouter(tags=["profiles"])
+
+
+@router.get("/browser-exe")
+async def browser_exe():
+    """解析本机浏览器可执行文件路径（PATH → App Paths 注册表 → 常见安装位）。
+    UI 在「启动浏览器」命令上方以注释展示，复制即可直接执行；找不到的类型为 null。"""
+    return {bt: resolve_browser_exe(bt) for bt in ("msedge", "chrome")}
 
 
 def _build_profile(name: str, body, params: dict) -> Profile:

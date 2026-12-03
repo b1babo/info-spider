@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import { api, ApiError } from "../api/client";
 import type { ProfileDetail, ProfileInfo } from "../api/types";
+import { useApi } from "../hooks/useApi";
 import { useToast } from "./Toast";
 import { copyText, browserCommand } from "./ui";
 
@@ -37,6 +38,11 @@ export function ProfileModal({ profiles, editing, onClose, onSaved }: {
     editing?.params && Object.keys(editing.params).length > 0
       ? JSON.stringify(editing.params, null, 2) : "");
   const [busy, setBusy] = useState(false);
+  // 本机浏览器可执行文件路径（PATH → App Paths 注册表 → 常见安装位）：
+  // 裸命令名 msedge.exe 在 cmd/PowerShell 只按 PATH 解析，默认找不到 → 注释给出全路径
+  const exeMap = useApi(() => api.browserExe(), []).data;
+  const exePath = browserType === "msedge" || browserType === "chrome"
+    ? exeMap?.[browserType] ?? null : null;
 
   const validName = /^[a-zA-Z0-9_-]+$/.test(name);
   const portNum = Number(port);
@@ -165,7 +171,10 @@ export function ProfileModal({ profiles, editing, onClose, onSaved }: {
               <div>
                 <div className="pick-label" style={{ marginBottom: 8 }}>启动浏览器</div>
                 <div className="cmd-box">
-                  <code className="mono">{command}</code>
+                  {/* 命令上方注释：本机解析到的 exe 完整路径（复制按钮只复制命令本身） */}
+                  <code className="mono" style={{ whiteSpace: "pre-wrap" }}>
+                    {exePath ? `# ${browserType}.exe → ${exePath}\n` : ""}{command}
+                  </code>
                   <button className="btn sm ghost" onClick={() => copyText(command, showToast, "已复制启动命令")}>复制</button>
                 </div>
                 <div className="card-hint" style={{ marginTop: 6 }}>

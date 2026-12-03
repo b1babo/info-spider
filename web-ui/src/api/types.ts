@@ -214,3 +214,9 @@ export interface CreateProfileRequest {
 
 /** PUT /profiles/{name} —— 更新连接配置（名称在路径上，不可改） */
 export type UpdateProfileRequest = Omit<CreateProfileRequest, "name">;
+
+/** GET /browser-exe —— 本机浏览器可执行文件路径（null = 未安装/未找到） */
+export interface BrowserExeInfo {
+  msedge: string | null;
+  chrome: string | null;
+}

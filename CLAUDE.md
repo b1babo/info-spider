@@ -85,6 +85,7 @@ GET  /api/sessions        GET /api/sessions/{sid}          POST /api/sessions/{s
 POST  /api/sessions/{sid}/close          DELETE /api/sessions/{sid}       # force 丢弃
 GET  /api/profiles        GET /api/profiles/{name}         POST /api/profiles/{name}/check
 POST /api/profiles        PUT /api/profiles/{name}         # 新增/编辑：文本化写回 config.yaml 并热加载
+GET /api/browser-exe      # 本机 msedge/chrome 完整路径（PATH → App Paths 注册表 → 常见安装位），UI 启动命令注释用
 GET  /api/resources       GET /api/resources/{pk}          GET /api/stats        GET /api/stats/daily?days=30
 GET  /api/actions-log
 ```
