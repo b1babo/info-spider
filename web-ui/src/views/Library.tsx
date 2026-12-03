@@ -1,4 +1,4 @@
-// 资源库：平台 × 类型双维筛选 + 搜索（防抖）+ 排序 + 分页；行点击进详情 /resources/{pk}
+// 资源库：平台 × 类型双维筛选 + 搜索（防抖）+ 排序 + 分页；行点击进详情 /resources/{pk}，行内可删除
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { api } from "../api/client";
@@ -6,8 +6,10 @@ import { useApi } from "../hooks/useApi";
 import { platformMeta, PLATFORMS } from "../lib/platforms";
 import { typeMeta, metricsFor, RESOURCE_TYPES } from "../lib/resourceTypes";
 import { fmtNum, relTime } from "../lib/format";
-import { Empty, Loading, ErrorState } from "../components/ui";
-import { IconSearch, IconHeart, IconReply, IconEye, IconDatabase, IconExternal } from "../components/icons";
+import { Empty, Loading, ErrorState, ConfirmDialog } from "../components/ui";
+import { IconSearch, IconHeart, IconReply, IconEye, IconDatabase, IconExternal, IconTrash } from "../components/icons";
+import { useToast } from "../components/Toast";
+import type { ResourceSummary } from "../api/types";
 
 const LIMIT = 50;
 const SORTS = [
@@ -38,6 +40,27 @@ export function Library() {
   );
   const items = page.data?.items ?? [];
   const total = page.data?.total ?? 0;
+
+  const { showToast } = useToast();
+  const [delTarget, setDelTarget] = useState<ResourceSummary | null>(null);
+  const [deleting, setDeleting] = useState(false);
+
+  const doDelete = async () => {
+    if (!delTarget) return;
+    setDeleting(true);
+    try {
+      const res = await api.deleteResource(delTarget.pk, false);
+      showToast(`已删除 ${res.count} 条资源`);
+      setDelTarget(null);
+      // 当前页删空且不在第一页 → 回退一页，避免停在空白页
+      if (items.length === 1 && offset > 0) setOffset(offset - LIMIT);
+      page.reload();
+    } catch (e) {
+      showToast(`删除失败：${(e as Error).message}`);
+    } finally {
+      setDeleting(false);
+    }
+  };
 
   const switchPlatform = (p: string) => { setPlatform(p); setOffset(0); };
   const switchType = (t: string) => { setResourceType(t); setOffset(0); };
@@ -124,7 +147,13 @@ export function Library() {
                             return <span key={m.key}>{m.key === "views" ? <IconEye size={13} /> : m.key === "likes" ? <IconHeart size={13} /> : <IconReply size={13} />}{m.label} {fmtNum(v)}</span>;
                           })}
                         </div>
-                        <div className="res-time">捕获 {r.capture_count} 次</div>
+                        <div className="res-time" style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                          捕获 {r.capture_count} 次
+                          <button className="btn ghost sm" title="删除该资源"
+                            onClick={e => { e.stopPropagation(); setDelTarget(r); }}>
+                            <IconTrash size={12} />
+                          </button>
+                        </div>
                         {r.url && (
                           <a className="res-time" href={r.url} target="_blank" rel="noreferrer"
                             onClick={e => e.stopPropagation()}
@@ -151,6 +180,25 @@ export function Library() {
             </>
           )}
       </div>
+
+      {delTarget && (
+        <ConfirmDialog
+          title={`删除资源 #${delTarget.pk}`}
+          hint="删除后不可恢复；如需连产出/评论一起删，请进资源详情页勾选级联"
+          confirmText="删除"
+          danger
+          busy={deleting}
+          onConfirm={doDelete}
+          onCancel={() => setDelTarget(null)}
+        >
+          <div className="confirm-del">
+            将删除 <b>{typeMeta(delTarget.resource_type).label} · {platformMeta(delTarget.platform).label}</b>：
+            <div style={{ marginTop: 6 }}>
+              {(delTarget.content || delTarget.description || delTarget.id || "").slice(0, 120) || "（无文本内容）"}
+            </div>
+          </div>
+        </ConfirmDialog>
+      )}
     </div>
   );
 }

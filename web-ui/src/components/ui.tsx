@@ -120,3 +120,31 @@ export function SessionId({ sid, size }: { sid: string; size?: number }) {
     </span>
   );
 }
+
+/** 通用确认弹层（删除等危险操作）：遮罩点击取消，danger 红色确认键 */
+export function ConfirmDialog({ title, hint, children, confirmText = "确认", danger = false,
+                                busy = false, onConfirm, onCancel }: {
+  title: string; hint?: ReactNode; children?: ReactNode;
+  confirmText?: string; danger?: boolean; busy?: boolean;
+  onConfirm: () => void; onCancel: () => void;
+}) {
+  return (
+    <div className="modal-scrim" onClick={busy ? undefined : onCancel}>
+      <div className="modal-card confirm-card" onClick={e => e.stopPropagation()}>
+        <div className="modal-head">
+          <div>
+            <div className="card-title">{title}</div>
+            {hint && <div className="card-hint">{hint}</div>}
+          </div>
+        </div>
+        {children && <div className="modal-body">{children}</div>}
+        <div className="modal-foot">
+          <button className="btn" onClick={onCancel} disabled={busy}>取消</button>
+          <button className={"btn " + (danger ? "danger" : "primary")} onClick={onConfirm} disabled={busy}>
+            {busy ? "处理中…" : confirmText}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

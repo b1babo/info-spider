@@ -79,6 +79,10 @@ export const api = {
     sort?: string; limit?: number; offset?: number;
   }) => request<Paged<ResourceSummary>>(`/api/resources${qs(params)}`),
   resource: (pk: number | string) => request<ResourceDetail>(`/api/resources/${pk}`),
+  deleteResource: (pk: number, cascade = false) =>
+    request<{ deleted: number[]; count: number }>(`/api/resources/${pk}${qs({ cascade: cascade ? 1 : undefined })}`, {
+      method: "DELETE",
+    }),
   stats: () => request<Stats>("/api/stats"),
   statsDaily: (days = 30) => request<DailySeries>(`/api/stats/daily${qs({ days })}`),
   actionsLog: (params: {

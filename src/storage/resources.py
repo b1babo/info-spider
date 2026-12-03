@@ -261,6 +261,71 @@ class ResourceStorage:
             self._upsert_sync, resources, session_id, actor, parent_resource
         )
 
+    # ---------- 删除 ----------
+
+    def _delete_sync(self, pk: int, cascade: bool) -> Optional[Dict[str, Any]]:
+        """删除资源：行 + analytics_history 快照 + hashtags；并把被删 pk 从
+        剩余资源的 output_ids / comment_ids 数组中移除（保持数组无死引用）。
+
+        cascade：连同产出与评论（output_ids + comment_ids 的传递闭包）一起删。
+        资源不存在返回 None（路由层转 404）。"""
+        with self.db.lock:
+            cur = self.db.conn.cursor()
+            try:
+                if not cur.execute("SELECT 1 FROM resources WHERE pk=?", (pk,)).fetchone():
+                    return None
+
+                doomed = {pk}
+                if cascade:
+                    frontier = [pk]
+                    while frontier:
+                        ph = ",".join("?" * len(frontier))
+                        rows = cur.execute(
+                            f"SELECT output_ids, comment_ids FROM resources WHERE pk IN ({ph})",
+                            frontier,
+                        ).fetchall()
+                        nxt = set()
+                        for row in rows:
+                            for col in ("output_ids", "comment_ids"):
+                                for p in json.loads(row[col] or "[]"):
+                                    if p and p not in doomed:
+                                        nxt.add(p)
+                        frontier = list(nxt)
+                        doomed |= nxt
+
+                ph = ",".join("?" * len(doomed))
+                pks = list(doomed)
+                cur.execute(f"DELETE FROM resources WHERE pk IN ({ph})", pks)
+                cur.execute(f"DELETE FROM analytics_history WHERE resource_pk IN ({ph})", pks)
+                cur.execute(f"DELETE FROM hashtags WHERE resource_pk IN ({ph})", pks)
+
+                # 清引用：剩余行的两个数组去掉被删 pk（json_each 定位含引用的行）
+                for col in ("output_ids", "comment_ids"):
+                    rows = cur.execute(
+                        f"SELECT pk, {col} FROM resources WHERE pk IN "
+                        f"(SELECT r.pk FROM resources r, json_each(r.{col}) je "
+                        f"WHERE je.value IN ({ph}))",
+                        pks,
+                    ).fetchall()
+                    for row in rows:
+                        kept = [p for p in json.loads(row[col] or "[]") if p not in doomed]
+                        cur.execute(
+                            f"UPDATE resources SET {col}=? WHERE pk=?",
+                            (json.dumps(kept), row["pk"]),
+                        )
+
+                self.db.conn.commit()
+                return {"deleted": sorted(doomed), "count": len(doomed)}
+            except Exception:
+                self.db.conn.rollback()
+                raise
+            finally:
+                cur.close()
+
+    async def delete_resource(self, pk: int, cascade: bool = False) -> Optional[Dict[str, Any]]:
+        import asyncio
+        return await asyncio.to_thread(self._delete_sync, pk, cascade)
+
     # ---------- 查询 ----------
 
     def _row_to_summary(self, row) -> Dict[str, Any]:

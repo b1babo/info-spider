@@ -1,4 +1,4 @@
-"""数据路由（只读，给 Web UI / 导出）：/resources · /stats · /actions-log"""
+"""数据路由：/resources（查询 + 删除）· /stats · /actions-log"""
 from typing import Optional
 
 from fastapi import APIRouter, Depends, Query
@@ -33,6 +33,20 @@ async def get_resource(pk: int, storage: Storage = Depends(get_storage)):
     if not detail:
         raise errors.ResourceNotFound(f"Resource not found: pk={pk}")
     return detail
+
+
+@router.delete("/resources/{pk}")
+async def delete_resource(
+    pk: int,
+    cascade: bool = Query(False, description="连同产出与评论（output_ids+comment_ids 传递闭包）一起删"),
+    storage: Storage = Depends(get_storage),
+):
+    """删除资源：行 + 增长快照 + 话题标签，并从其余资源的谱系数组中移除引用。
+    返回被删 pk 列表（cascade 时含全部后代）。"""
+    result = await storage.resources.delete_resource(pk, cascade=cascade)
+    if not result:
+        raise errors.ResourceNotFound(f"Resource not found: pk={pk}")
+    return result
 
 
 @router.get("/stats")

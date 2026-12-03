@@ -87,7 +87,8 @@ POST  /api/sessions/{sid}/close          DELETE /api/sessions/{sid}       # forc
 GET  /api/profiles        GET /api/profiles/{name}         POST /api/profiles/{name}/check
 POST /api/profiles        PUT /api/profiles/{name}         # 新增/编辑：文本化写回 config.yaml 并热加载
 GET /api/browser-exe      # 本机 msedge/chrome 完整路径（PATH → App Paths 注册表 → 常见安装位），UI 启动命令注释用
-GET  /api/resources       GET /api/resources/{pk}          GET /api/stats        GET /api/stats/daily?days=30
+GET  /api/resources       GET /api/resources/{pk}          DELETE /api/resources/{pk}?cascade=   # 删 1 条或连同产出/评论闭包
+GET  /api/stats           GET /api/stats/daily?days=30
 GET  /api/actions-log
 ```
 

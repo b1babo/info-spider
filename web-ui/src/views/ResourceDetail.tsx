@@ -1,13 +1,15 @@
-// 资源详情：谱系（父 → 本资源 → 产出 → 评论）+ 指标 + 增长历史 + 原始 JSON
-import { Link, useParams } from "react-router-dom";
+// 资源详情：谱系（父 → 本资源 → 产出 → 评论）+ 指标 + 增长历史 + 原始 JSON + 删除
+import { useState } from "react";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import { api } from "../api/client";
 import { useApi } from "../hooks/useApi";
 import { platformMeta } from "../lib/platforms";
 import { typeMeta, metricsFor } from "../lib/resourceTypes";
 import { fmtNum, fmtDate, fmtTime } from "../lib/format";
-import { Loading, ErrorState, Empty, CopyButton } from "../components/ui";
+import { Loading, ErrorState, Empty, CopyButton, ConfirmDialog } from "../components/ui";
 import { Sparkline } from "../components/charts";
-import { IconBack, IconExternal, IconEye, IconHeart, IconReply, IconShare, IconBookmark, IconWeb } from "../components/icons";
+import { useToast } from "../components/Toast";
+import { IconBack, IconExternal, IconEye, IconHeart, IconReply, IconShare, IconBookmark, IconWeb, IconTrash } from "../components/icons";
 import type { ResourceSummary } from "../api/types";
 
 function MetricCell({ label, value }: { label: string; value: number }) {
@@ -37,6 +39,23 @@ function LineageRow({ r }: { r: ResourceSummary }) {
 export function ResourceDetail() {
   const { pk } = useParams();
   const page = useApi(() => api.resource(pk!), [pk]);
+  const nav = useNavigate();
+  const { showToast } = useToast();
+  const [confirmDel, setConfirmDel] = useState(false);
+  const [cascade, setCascade] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+
+  const doDelete = async (resourcePk: number) => {
+    setDeleting(true);
+    try {
+      const res = await api.deleteResource(resourcePk, cascade);
+      showToast(`已删除 ${res.count} 条资源`);
+      nav("/resources");
+    } catch (e) {
+      showToast(`删除失败：${(e as Error).message}`);
+      setDeleting(false);
+    }
+  };
 
   if (page.error) {
     return (
@@ -69,8 +88,13 @@ export function ResourceDetail() {
           </span>
           <span className="badge ghost">{t.label}</span>
         </div>
-        <div className="topbar-actions mono" style={{ fontSize: 12, color: "var(--text-3)" }}>
-          #{r.pk} <CopyButton text={String(r.pk)} doneMsg="已复制 pk" />
+        <div className="topbar-actions" style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          <span className="mono" style={{ fontSize: 12, color: "var(--text-3)" }}>
+            #{r.pk} <CopyButton text={String(r.pk)} doneMsg="已复制 pk" />
+          </span>
+          <button className="btn sm danger" onClick={() => setConfirmDel(true)} disabled={deleting}>
+            <IconTrash size={12} />删除
+          </button>
         </div>
       </div>
 
@@ -245,6 +269,38 @@ export function ResourceDetail() {
           )}
         </div>
       </div>
+
+      {confirmDel && (
+        <ConfirmDialog
+          title={`删除资源 #${r.pk}`}
+          hint="删除后不可恢复：资源行、增长快照、话题标签一并清除，谱系数组中的引用同步移除"
+          confirmText="删除"
+          danger
+          busy={deleting}
+          onConfirm={() => doDelete(r.pk)}
+          onCancel={() => setConfirmDel(false)}
+        >
+          <div className="confirm-del">
+            将删除 <b>{t.label} · {p.label}</b> 这 1 条资源
+            {((r.output_count ?? 0) + (r.comment_count ?? 0)) > 0 && (
+              <>
+                <div style={{ marginTop: 8 }}>
+                  它挂有 {r.output_count} 条产出、{r.comment_count} 条评论（直接关联）。
+                </div>
+                <label style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 10, cursor: "pointer", color: "var(--text)" }}>
+                  <input type="checkbox" checked={cascade} onChange={e => setCascade(e.target.checked)} />
+                  连同全部产出与评论（含其后代，递归）一起删除
+                </label>
+                {cascade && (
+                  <div className="card-hint" style={{ marginTop: 6 }}>
+                    勾选后递归删除 output_ids / comment_ids 的整个闭包；不勾选则保留它们，仅从其谱系中摘除本资源
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        </ConfirmDialog>
+      )}
     </div>
   );
 }
