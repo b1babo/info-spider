@@ -3,10 +3,11 @@ import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { api } from "../api/client";
 import { useApi, usePoll } from "../hooks/useApi";
-import { Badge, ModeBadge, Loading, ErrorState, Empty, copyText } from "../components/ui";
+import { Badge, ModeBadge, Loading, ErrorState, Empty, copyText, browserCommand } from "../components/ui";
 import { useToast } from "../components/Toast";
 import { relTime, fmtUptime } from "../lib/format";
 import { IconPlug, IconRefresh, IconCopy } from "../components/icons";
+import { NewProfileModal } from "../components/NewProfileModal";
 
 function healthBadge(h: string) {
   if (h === "online") return <Badge tone="on">在线</Badge>;
@@ -21,6 +22,7 @@ export function Profiles() {
   const actors = useApi(() => api.actors(), []);
   const sessions = usePoll(() => api.sessions(), [], 4000); // 占用会话的运行信息（actor/时长）
   const [checking, setChecking] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
 
   if (page.error) return <div className="view-wrap fade-in" data-screen-label="连接"><div className="card"><ErrorState error={page.error} onRetry={page.reload} /></div></div>;
   if (!page.data) return <div className="view-wrap fade-in" data-screen-label="连接"><Loading /></div>;
@@ -49,11 +51,17 @@ export function Profiles() {
           <div className="topbar-title">连接</div>
           <div className="topbar-sub">{profiles.length} 个 profile（config.yaml）· {online} 在线 · 并发上限默认 3/profile（max_sessions 可调）· {busy} 已满载</div>
         </div>
+        <div className="topbar-actions">
+          <button className="btn primary" onClick={() => setCreating(true)}>新增 profile</button>
+        </div>
       </div>
 
       <div className="profile-grid">
         {profiles.map(p => {
           const compat = (actors.data?.actors ?? []).filter(a => a.mode === p.mode);
+          const cmd = p.mode === "browser" && p.browser_host
+            ? browserCommand(p.browser_type ?? "msedge", p.port ?? "", p.name)
+            : null;
           return (
             <div className="card profile-card" key={p.name}>
               {/* 单行头部：名字 | mode/健康/探测 —— 两端同一水平线 */}
@@ -79,6 +87,20 @@ export function Profiles() {
                 </div>
               </div>
               <div className="card-hint mono profile-target">{p.target}</div>
+
+              {/* 启动命令：browser 模式展示远程浏览器启动方式，可复制 */}
+              {cmd && (
+                <div className="health-line">
+                  <span className="card-hint">启动命令</span>
+                  <span className="cmd-row">
+                    <code className="mono" title={`在 ${p.browser_host} 上执行的启动命令`}>{cmd}</code>
+                    <button className="icon-btn sm" title="复制启动命令"
+                      onClick={() => copyText(cmd, showToast, "已复制启动命令")}>
+                      <IconCopy size={12} />
+                    </button>
+                  </span>
+                </div>
+              )}
 
               <div className="health-line">
                 <span className="card-hint">兼容能力</span>
@@ -113,7 +135,12 @@ export function Profiles() {
       </div>
 
       {profiles.length === 0 && (
-        <div className="card"><Empty icon={<IconPlug size={26} />}>config.yaml 中没有 profile · 添加后重启服务器</Empty></div>
+        <div className="card"><Empty icon={<IconPlug size={26} />}>config.yaml 中没有 profile · 点右上角「新增 profile」创建</Empty></div>
+      )}
+
+      {creating && (
+        <NewProfileModal profiles={profiles} onClose={() => setCreating(false)}
+          onCreated={() => { setCreating(false); page.reload(); }} />
       )}
     </div>
   );

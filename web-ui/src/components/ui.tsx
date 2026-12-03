@@ -87,6 +87,12 @@ export function copyText(text: string, showToast: (m: string) => void, doneMsg =
   );
 }
 
+/** 远程浏览器启动命令（在 browser_host 机器上执行；每个 profile 一个端口/实例目录） */
+export function browserCommand(browserType: string, port: string | number, name: string) {
+  return `${browserType === "chrome" ? "chrome.exe" : "msedge.exe"} --remote-debugging-port=${port || 9222} --user-data-dir=./profiles/${name || "<name>"}`;
+}
+
+
 export function CopyButton({ text, doneMsg }: { text: string; doneMsg?: string }) {
   const { showToast } = useToast();
   return (

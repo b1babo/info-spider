@@ -59,6 +59,17 @@ class ProfileManager:
     def get(self, name: str) -> Optional[Profile]:
         return self._profiles.get(name)
 
+    def has(self, name: str) -> bool:
+        return name in self._profiles
+
+    def add(self, profile: Profile):
+        """运行时新增 profile（持久化由调用方负责写 config.yaml）"""
+        if profile.name in self._profiles:
+            raise KeyError(f"Profile already exists: {profile.name}")
+        self._profiles[profile.name] = profile
+        self._busy[profile.name] = []
+        self._health[profile.name] = {"status": "unchecked", "checked_at": None}
+
     def require(self, name: str) -> Profile:
         p = self.get(name)
         if not p:
@@ -85,21 +96,28 @@ class ProfileManager:
             self._health[name] = {"status": status, "checked_at": _now_iso()}
 
     def list_profiles(self) -> List[Dict]:
-        return [
-            {
+        items = []
+        for p in self._profiles.values():
+            busy = self._busy.get(p.name, [])
+            info = {
                 "name": p.name,
                 "mode": p.mode,
                 "target": self._target(p),
                 "health": self._health.get(p.name, {}).get("status", "unchecked"),
                 "checked_at": self._health.get(p.name, {}).get("checked_at"),
-                "busy": len(self._busy.get(p.name, [])) >= self.max_sessions(p.name),
-                "busy_count": len(self._busy.get(p.name, [])),
+                "busy": len(busy) >= self.max_sessions(p.name),
+                "busy_count": len(busy),
                 "max_sessions": self.max_sessions(p.name),
-                "busy_sessions": list(self._busy.get(p.name, [])),
-                "busy_by": (self._busy.get(p.name) or [None])[0],
+                "busy_sessions": list(busy),
+                "busy_by": (busy or [None])[0],
             }
-            for p in self._profiles.values()
-        ]
+            if p.mode == "browser":
+                # 原始连接字段：供前端拼远程浏览器启动命令（卡片展示/复制）
+                info["browser_host"] = p.browser_host
+                info["port"] = p.port
+                info["browser_type"] = p.browser_type
+            items.append(info)
+        return items
 
     @staticmethod
     def _target(p: Profile) -> str:

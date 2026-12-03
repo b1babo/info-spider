@@ -72,6 +72,7 @@ def create_app(config: AppConfig) -> FastAPI:
                 "close": "POST /api/sessions/{sid}/close",
                 "discard": "DELETE /api/sessions/{sid}",
                 "profiles": "GET /api/profiles",
+                "create_profile": "POST /api/profiles  {name, mode, browser_host, port, browser_type} → 写回 config.yaml 并热加载",
                 "check_profile": "POST /api/profiles/{name}/check",
                 "resources": "GET /api/resources?platform=&actor=&q=&sort=&limit=&offset=",
                 "resource_detail": "GET /api/resources/{pk}",

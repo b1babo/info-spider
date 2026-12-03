@@ -1,5 +1,5 @@
 """HTTP DTO（与 src.models 领域模型解耦）"""
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Literal, Optional
 
 from pydantic import BaseModel, Field
 
@@ -9,6 +9,18 @@ class RunRequest(BaseModel):
     profile: Optional[str] = None
     url: Optional[str] = None
     params: Dict[str, Any] = Field(default_factory=dict, description="其余初始化参数，透传给 actor.init")
+
+
+class CreateProfileRequest(BaseModel):
+    """POST /profiles —— 新增连接配置（写回 config.yaml 并热加载）"""
+    name: str
+    mode: Literal["browser", "api"] = "browser"
+    browser_host: Optional[str] = None
+    port: Optional[int] = None
+    browser_type: str = "msedge"
+    proxy: Optional[str] = None
+    params: Dict[str, Any] = Field(default_factory=dict, description="API 模式扩展参数，如 api_key/token")
+    max_sessions: Optional[int] = None
 
 
 class ActionRequest(BaseModel):

@@ -79,6 +79,10 @@ export interface ProfileInfo {
   max_sessions?: number; // 并发上限（默认 3）
   busy_sessions?: string[]; // 占用中的 session_id 列表
   busy_by?: string | null;
+  // browser 模式原始连接字段（供拼启动命令）
+  browser_host?: string;
+  port?: number;
+  browser_type?: string;
 }
 
 export interface Analytics {
@@ -187,4 +191,16 @@ export interface RunRequest {
   profile?: string;
   url?: string;
   params?: Record<string, unknown>;
+}
+
+/** POST /profiles —— 新增连接配置（写回 config.yaml 并热加载） */
+export interface CreateProfileRequest {
+  name: string;
+  mode: "browser" | "api";
+  browser_host?: string;
+  port?: number;
+  browser_type?: string;
+  proxy?: string;
+  params?: Record<string, unknown>;
+  max_sessions?: number;
 }
