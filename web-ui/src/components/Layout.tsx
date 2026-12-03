@@ -2,7 +2,7 @@
 import { NavLink, Outlet } from "react-router-dom";
 import { api } from "../api/client";
 import { usePoll, useApi } from "../hooks/useApi";
-import { IconHome, IconDatabase, IconBlocks, IconTasks, IconPlug, IconDatabase as IconDb } from "./icons";
+import { IconHome, IconDatabase, IconBlocks, IconTasks, IconPlug, IconDatabase as IconDb, IconTrend } from "./icons";
 
 export function Layout() {
   const sessions = usePoll(() => api.sessions(), [], 4000);
@@ -16,6 +16,7 @@ export function Layout() {
       label: "数据", items: [
         { to: "/", icon: <IconHome size={15} />, label: "总览", count: undefined as number | undefined, end: true },
         { to: "/resources", icon: <IconDatabase size={15} />, label: "资源库", count: undefined, end: false },
+        { to: "/stats", icon: <IconTrend size={15} />, label: "统计", count: undefined, end: false },
       ],
     },
     {

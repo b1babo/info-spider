@@ -92,6 +92,36 @@ async def stats_daily(
     return await storage.resources.daily(days=days)
 
 
+@router.get("/stats/composition")
+async def stats_composition(storage: Storage = Depends(get_storage)):
+    """内容构成画像：类型分布 / 作者榜 / 标签榜 / 发布新鲜度（近 90 天直方图）"""
+    return await storage.resources.composition()
+
+
+@router.get("/stats/actors")
+async def stats_actors(storage: Storage = Depends(get_storage)):
+    """能力健康度：各 actor 执行次数 / 失败 / 平均耗时 / 抓取·入库·去重量"""
+    return await storage.action_log.actor_stats()
+
+
+@router.get("/stats/growth")
+async def stats_growth(
+    movers: int = Query(10, ge=1, le=50, description="增长最快榜取前 N 条"),
+    storage: Storage = Depends(get_storage),
+):
+    """增长追踪：Δlikes 最快的资源榜 + 每日新增互动量（快照相邻配对差值）"""
+    return await storage.resources.growth(movers=movers)
+
+
+@router.get("/stats/lineage")
+async def stats_lineage(
+    limit: int = Query(15, ge=1, le=50),
+    storage: Storage = Depends(get_storage),
+):
+    """词谱系产出力榜：产出最多的父资源，分平台计数"""
+    return await storage.resources.lineage(limit=limit)
+
+
 @router.get("/actions-log")
 async def actions_log(
     session_id: Optional[str] = None,

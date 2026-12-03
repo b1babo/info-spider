@@ -92,3 +92,23 @@ class ActionLog:
     async def history(self, limit: int = 50, offset: int = 0):
         import asyncio
         return await asyncio.to_thread(self._history_sync, limit, offset)
+
+    def actor_stats_sync(self) -> Dict[str, Any]:
+        """能力健康度：按 actor 聚合执行次数/失败/耗时/抓取·入库·去重量"""
+        with self.db.lock:
+            cur = self.db.conn.cursor()
+            rows = cur.execute(
+                "SELECT actor, COUNT(*) runs, "
+                "SUM(CASE WHEN status = 'error' THEN 1 ELSE 0 END) errors, "
+                "CAST(AVG(duration_ms) AS INTEGER) avg_ms, "
+                "SUM(COALESCE(total, 0)) total, SUM(COALESCE(added, 0)) added, "
+                "SUM(COALESCE(skipped, 0)) skipped, "
+                "MIN(started_at) first_at, MAX(started_at) last_at "
+                "FROM action_runs GROUP BY actor ORDER BY runs DESC"
+            ).fetchall()
+            cur.close()
+        return {"items": [dict(r) for r in rows]}
+
+    async def actor_stats(self) -> Dict[str, Any]:
+        import asyncio
+        return await asyncio.to_thread(self.actor_stats_sync)

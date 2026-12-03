@@ -4,6 +4,7 @@ import { Layout } from "./components/Layout";
 import { Overview } from "./views/Overview";
 import { Library } from "./views/Library";
 import { ResourceDetail } from "./views/ResourceDetail";
+import { Stats } from "./views/Stats";
 import { Actors } from "./views/Actors";
 import { Sessions } from "./views/Sessions";
 import { SessionDetail } from "./views/SessionDetail";
@@ -16,6 +17,7 @@ export function App() {
         <Route path="/" element={<Overview />} />
         <Route path="/resources" element={<Library />} />
         <Route path="/resources/:pk" element={<ResourceDetail />} />
+        <Route path="/stats" element={<Stats />} />
         <Route path="/actors" element={<Actors />} />
         <Route path="/actors/:name" element={<Actors />} />
         <Route path="/sessions" element={<Sessions />} />

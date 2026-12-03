@@ -597,6 +597,159 @@ class ResourceStorage:
             daily.setdefault(r["d"], {})[r["platform"]] = r["c"]
         return {"days": days, "daily": daily}
 
+    def composition_sync(self) -> Dict[str, Any]:
+        """内容构成画像：类型分布 / 作者榜（按条数）/ 标签榜 / 发布新鲜度直方图（近 90 天）"""
+        with self.db.lock:
+            cur = self.db.conn.cursor()
+            by_type = [
+                {"type": r["t"], "count": r["n"]}
+                for r in cur.execute(
+                    "SELECT resource_type t, COUNT(*) n FROM resources "
+                    "GROUP BY resource_type ORDER BY n DESC"
+                ).fetchall()
+            ]
+            top_authors = [
+                {"name": r["a"], "count": r["n"], "likes": r["likes"] or 0}
+                for r in cur.execute(
+                    "SELECT CASE WHEN author_display_name != '' THEN author_display_name "
+                    "ELSE author_name END a, COUNT(*) n, SUM(like_count) likes "
+                    "FROM resources WHERE author_name != '' OR author_display_name != '' "
+                    "GROUP BY a ORDER BY n DESC, likes DESC LIMIT 12"
+                ).fetchall()
+            ]
+            top_hashtags = [
+                {"tag": r["tag"], "count": r["n"]}
+                for r in cur.execute(
+                    "SELECT je.value tag, COUNT(*) n FROM resources r, json_each(r.hashtags) je "
+                    "GROUP BY tag ORDER BY n DESC, tag LIMIT 15"
+                ).fetchall()
+            ]
+            created_hist = {
+                r["d"]: r["n"]
+                for r in cur.execute(
+                    "SELECT substr(resource_create_time, 1, 10) d, COUNT(*) n FROM resources "
+                    "WHERE resource_create_time IS NOT NULL "
+                    "AND resource_create_time >= date('now', '-90 day') "
+                    "GROUP BY d ORDER BY d"
+                ).fetchall()
+            }
+            cur.close()
+        return {
+            "by_type": by_type,
+            "top_authors": top_authors,
+            "top_hashtags": top_hashtags,
+            "created_hist": created_hist,
+        }
+
+    async def composition(self) -> Dict[str, Any]:
+        import asyncio
+        return await asyncio.to_thread(self.composition_sync)
+
+    def growth_sync(self, movers: int = 10) -> Dict[str, Any]:
+        """增长追踪：相邻快照配对求 Δ。movers = 全窗口 Δlikes 最大（且 >0）的资源；
+        daily_delta = 每日新增互动量（各资源相邻快照差值按天合计，负值如实计入）"""
+        with self.db.lock:
+            cur = self.db.conn.cursor()
+            snaps = cur.execute(
+                "SELECT resource_pk, like_count, view_count, reply_count, captured_at "
+                "FROM analytics_history ORDER BY resource_pk, id"
+            ).fetchall()
+            by_res: Dict[int, list] = {}
+            for s in snaps:
+                by_res.setdefault(s["resource_pk"], []).append(s)
+            # 每日 Δ（配对计入后一次快照的日期）
+            daily: Dict[str, Dict[str, int]] = {}
+            span: Dict[int, Dict[str, int]] = {}  # pk → 全窗口首尾差值
+            for pk, ss in by_res.items():
+                first, last = ss[0], ss[-1]
+                span[pk] = {
+                    "likes": (last["like_count"] or 0) - (first["like_count"] or 0),
+                    "views": (last["view_count"] or 0) - (first["view_count"] or 0),
+                    "replies": (last["reply_count"] or 0) - (first["reply_count"] or 0),
+                }
+                for a, b in zip(ss, ss[1:]):
+                    day = (b["captured_at"] or "")[:10]
+                    if not day:
+                        continue
+                    cell = daily.setdefault(day, {"likes": 0, "views": 0, "replies": 0})
+                    cell["likes"] += (b["like_count"] or 0) - (a["like_count"] or 0)
+                    cell["views"] += (b["view_count"] or 0) - (a["view_count"] or 0)
+                    cell["replies"] += (b["reply_count"] or 0) - (a["reply_count"] or 0)
+            # 增长最快榜：Δlikes > 0 的 Top N，补资源摘要
+            up = [(pk, d) for pk, d in span.items() if d["likes"] > 0]
+            up.sort(key=lambda x: -x[1]["likes"])
+            movers_rows = []
+            if up:
+                top_pks = [pk for pk, _ in up[:movers]]
+                ph = ",".join("?" * len(top_pks))
+                summary = {
+                    r["pk"]: r for r in cur.execute(
+                        f"SELECT pk, platform, resource_type, resource_content, description, "
+                        f"author_name, author_display_name, like_count FROM resources WHERE pk IN ({ph})",
+                        top_pks,
+                    ).fetchall()
+                }
+                for pk, d in up[:movers]:
+                    s = summary.get(pk)
+                    if not s:
+                        continue
+                    movers_rows.append({
+                        "pk": pk, "platform": s["platform"], "resource_type": s["resource_type"],
+                        "content": (s["resource_content"] or s["description"] or "")[:90],
+                        "author": s["author_display_name"] or s["author_name"] or "",
+                        "likes_now": s["like_count"] or 0,
+                        "delta_likes": d["likes"], "delta_views": d["views"],
+                        "delta_replies": d["replies"],
+                    })
+            cur.close()
+        return {"movers": movers_rows, "daily_delta": daily}
+
+    async def growth(self, movers: int = 10) -> Dict[str, Any]:
+        import asyncio
+        return await asyncio.to_thread(self.growth_sync, movers)
+
+    def lineage_sync(self, limit: int = 15) -> Dict[str, Any]:
+        """词谱系产出力榜：产出最多的父资源（keyword/page/主帖），分平台计数。
+        排除 comment —— 楼中楼的父级是评论，属评论树而非词谱系产出"""
+        with self.db.lock:
+            cur = self.db.conn.cursor()
+            parents = cur.execute(
+                "SELECT pk, platform, resource_type, resource_content, author_name, "
+                "author_display_name, json_array_length(COALESCE(output_ids, '[]')) n "
+                "FROM resources WHERE json_array_length(COALESCE(output_ids, '[]')) > 0 "
+                "AND resource_type != 'comment' "
+                "ORDER BY n DESC, pk LIMIT ?",
+                (limit,),
+            ).fetchall()
+            items = []
+            if parents:
+                pks = [p["pk"] for p in parents]
+                ph = ",".join("?" * len(pks))
+                dist = cur.execute(
+                    f"SELECT p.pk pp, c.platform, COUNT(*) n FROM resources p, "
+                    f"json_each(p.output_ids) je, resources c "
+                    f"WHERE c.pk = je.value AND p.pk IN ({ph}) GROUP BY pp, c.platform",
+                    pks,
+                ).fetchall()
+                by_parent: Dict[int, Dict[str, int]] = {}
+                for d in dist:
+                    by_parent.setdefault(d["pp"], {})[d["platform"]] = d["n"]
+                for p in parents:
+                    items.append({
+                        "pk": p["pk"], "platform": p["platform"],
+                        "resource_type": p["resource_type"],
+                        "content": (p["resource_content"] or "")[:60],
+                        "author": p["author_display_name"] or p["author_name"] or "",
+                        "total": p["n"],
+                        "by_platform": by_parent.get(p["pk"], {}),
+                    })
+            cur.close()
+        return {"items": items}
+
+    async def lineage(self, limit: int = 15) -> Dict[str, Any]:
+        import asyncio
+        return await asyncio.to_thread(self.lineage_sync, limit)
+
     def stats_sync(self) -> Dict[str, Any]:
         with self.db.lock:
             cur = self.db.conn.cursor()

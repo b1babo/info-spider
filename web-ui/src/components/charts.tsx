@@ -202,8 +202,11 @@ export function HistoryChart({ history, metrics }: {
   const vals = history.map(h => h[SNAP_COL[def.key]] ?? 0);
   const maxV = Math.max(...vals, 1);
   const minV = Math.min(...vals);
-  // y 域自适应：不从 0 起步（微增长也看得清），基准压到序列下沿
-  const y0 = minV > maxV * 0.6 ? minV - (maxV - minV) * 0.25 : 0;
+  // y 域自适应：正序列不从 0 起步（微增长也看得清），基准压到序列下沿；
+  // 含负值（指标回落 / 每日新增量为负）时下探到负区，避免画出基线外
+  const y0 = minV < 0
+    ? Math.min(minV - (maxV - minV) * 0.15, 0)
+    : (minV > maxV * 0.6 ? minV - (maxV - minV) * 0.25 : 0);
   const xScale = (i: number) => (single ? padL + innerW / 2 : padL + (i / (history.length - 1)) * innerW);
   const yScale = (v: number) => padT + innerH - ((v - y0) / (maxV - y0 || 1)) * innerH;
   const pts = vals.map((v, i) => `${xScale(i).toFixed(1)},${yScale(v).toFixed(1)}`).join(" ");

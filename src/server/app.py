@@ -78,6 +78,10 @@ def create_app(config: AppConfig) -> FastAPI:
                 "resource_detail": "GET /api/resources/{pk}",
                 "stats": "GET /api/stats",
                 "stats_daily": "GET /api/stats/daily?days=30",
+                "stats_composition": "GET /api/stats/composition",
+                "stats_actors": "GET /api/stats/actors",
+                "stats_growth": "GET /api/stats/growth?movers=10",
+                "stats_lineage": "GET /api/stats/lineage?limit=15",
                 "actions_log": "GET /api/actions-log",
             },
         }

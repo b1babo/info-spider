@@ -179,6 +179,58 @@ export interface DailySeries {
   daily: Record<string, Record<string, number>>;
 }
 
+/** GET /api/stats/composition — 内容构成画像 */
+export interface CompositionStats {
+  by_type: { type: string; count: number }[];
+  top_authors: { name: string; count: number; likes: number }[];
+  top_hashtags: { tag: string; count: number }[];
+  /** 发布日期 → 条数（稀疏，近 90 天；前端补连续） */
+  created_hist: Record<string, number>;
+}
+
+/** GET /api/stats/actors — 能力健康度（按 actor 聚合） */
+export interface ActorStatsItem {
+  actor: string;
+  runs: number;
+  errors: number;
+  avg_ms: number;
+  total: number;   // 累计抓取
+  added: number;   // 累计入库
+  skipped: number; // 累计去重跳过
+  first_at: string;
+  last_at: string;
+}
+
+/** GET /api/stats/growth — 增长追踪：相邻快照配对求 Δ */
+export interface GrowthMover {
+  pk: number;
+  platform: string;
+  resource_type: string;
+  content: string;
+  author: string;
+  likes_now: number;
+  delta_likes: number;
+  delta_views: number;
+  delta_replies: number;
+}
+
+export interface GrowthStats {
+  movers: GrowthMover[];
+  /** 日期 → 当日新增互动量（快照差值合计，可为负） */
+  daily_delta: Record<string, { likes: number; views: number; replies: number }>;
+}
+
+/** GET /api/stats/lineage — 词谱系产出力榜（父资源按产出数，分平台计数） */
+export interface LineageItem {
+  pk: number;
+  platform: string; // 父资源所在平台
+  resource_type: string;
+  content: string;
+  author: string;
+  total: number;
+  by_platform: Record<string, number>;
+}
+
 export interface ActionRun {
   id: number;
   session_id: string;
