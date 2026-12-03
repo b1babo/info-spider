@@ -87,7 +87,9 @@ POST  /api/sessions/{sid}/close          DELETE /api/sessions/{sid}       # forc
 GET  /api/profiles        GET /api/profiles/{name}         POST /api/profiles/{name}/check
 POST /api/profiles        PUT /api/profiles/{name}         # 新增/编辑：文本化写回 config.yaml 并热加载
 GET /api/browser-exe      # 本机 msedge/chrome 完整路径（PATH → App Paths 注册表 → 常见安装位），UI 启动命令注释用
-GET  /api/resources       GET /api/resources/{pk}          DELETE /api/resources/{pk}?cascade=   # 删 1 条或连同产出/评论闭包
+GET  /api/resources       GET /api/resources/{pk}
+PUT  /api/resources/{pk}  # 编辑资源（目前支持 hashtags；空数组 = 清空）
+DELETE /api/resources/{pk}?cascade=   # 删 1 条或连同产出/评论闭包
 GET  /api/stats           GET /api/stats/daily?days=30
 GET  /api/actions-log
 ```
@@ -240,7 +242,7 @@ INFO_SPIDER_WEBUI_PORT=5173           # Vite dev server 端口
 
 ## 去重、关系与增长历史
 
-全局 `storage.dedup` 配置：`strategy` 为 `id`（平台资源 ID）/`url`（规范化 URL）/`both`（任一命中）/`none`。id 匹配三级：(platform, id) → 全局 id（仅 keyword/keyword_trend，词谱系跨平台）→ url_normalized。命中 → UPDATE（`capture_count+1`、`last_seen_at` 刷新，`output_ids`/`comment_ids` **永不覆盖**、只增量追加；tweet→article 允许升级、反向不降级）并向 `analytics_history` 插入一条快照（comment 类型跳过快照）；未命中 → INSERT。`ttl_days` 清理过期快照。反向查询（谁产出我）用 `json_each` 扫描。
+全局 `storage.dedup` 配置：`strategy` 为 `id`（平台资源 ID）/`url`（规范化 URL）/`both`（任一命中）/`none`。id 匹配三级：(platform, id) → 全局 id（仅 keyword/keyword_trend，词谱系跨平台）→ url_normalized。命中 → UPDATE（`capture_count+1`、`last_seen_at` 刷新，`output_ids`/`comment_ids` **永不覆盖**、只增量追加；tweet→article 允许升级、反向不降级；hashtags 抓到**空数组时不覆盖**——保护人工编辑的标签）并向 `analytics_history` 插入一条快照（comment 类型跳过快照）；未命中 → INSERT。`ttl_days` 清理过期快照。反向查询（谁产出我）用 `json_each` 扫描。
 
 ## 远程浏览器
 

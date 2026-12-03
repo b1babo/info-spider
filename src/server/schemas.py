@@ -1,7 +1,7 @@
 """HTTP DTO（与 src.models 领域模型解耦）"""
-from typing import Any, Dict, Literal, Optional
+from typing import Any, Dict, List, Literal, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 class RunRequest(BaseModel):
@@ -36,6 +36,25 @@ class UpdateProfileRequest(BaseModel):
 
 class ActionRequest(BaseModel):
     params: Dict[str, Any] = Field(default_factory=dict)
+
+
+class UpdateResourceRequest(BaseModel):
+    """PUT /resources/{pk} —— 编辑资源（目前支持 hashtags；空数组 = 显式清空）"""
+    hashtags: Optional[List[str]] = None
+
+    @field_validator("hashtags")
+    @classmethod
+    def _clean(cls, v: Optional[List[str]]) -> Optional[List[str]]:
+        if v is None:
+            return None
+        cleaned = []
+        for t in v:
+            t = (t or "").strip().lstrip("#")
+            if t and t not in cleaned:
+                cleaned.append(t)
+        if len(cleaned) > 32:
+            raise ValueError("标签最多 32 个")
+        return cleaned
 
 
 class SessionOut(BaseModel):

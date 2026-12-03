@@ -9,7 +9,7 @@ import { fmtNum, fmtDate, fmtTime } from "../lib/format";
 import { Loading, ErrorState, Empty, CopyButton, ConfirmDialog } from "../components/ui";
 import { Sparkline } from "../components/charts";
 import { useToast } from "../components/Toast";
-import { IconBack, IconExternal, IconEye, IconHeart, IconReply, IconShare, IconBookmark, IconWeb, IconTrash } from "../components/icons";
+import { IconBack, IconExternal, IconEye, IconHeart, IconReply, IconShare, IconBookmark, IconWeb, IconTrash, IconEdit } from "../components/icons";
 import type { ResourceSummary } from "../api/types";
 
 function MetricCell({ label, value }: { label: string; value: number }) {
@@ -36,6 +36,60 @@ function LineageRow({ r }: { r: ResourceSummary }) {
   );
 }
 
+/** 标签编辑弹层：chips 式（回车 / 逗号确认添加，点 × 删除） */
+function TagEditorDialog({ pk, initial, busy, onSave, onClose }: {
+  pk: number; initial: string[]; busy: boolean;
+  onSave: (tags: string[]) => void; onClose: () => void;
+}) {
+  const [tags, setTags] = useState<string[]>(initial);
+  const [input, setInput] = useState("");
+
+  const addTag = (raw: string) => {
+    const t = raw.replace(/[,，]/g, "").trim().replace(/^#+/, "").trim();
+    if (t && !tags.includes(t)) setTags(prev => [...prev, t]);
+    setInput("");
+  };
+
+  return (
+    <div className="modal-scrim" onClick={busy ? undefined : onClose}>
+      <div className="modal-card confirm-card" onClick={e => e.stopPropagation()}>
+        <div className="modal-head">
+          <div>
+            <div className="card-title">编辑标签 · #{pk}</div>
+            <div className="card-hint">输入后回车或逗号确认；保存空列表 = 清空全部标签</div>
+          </div>
+        </div>
+        <div className="modal-body">
+          <div className="tag-edit-list">
+            {tags.length > 0 ? tags.map((t, i) => (
+              <span className="tag edit" key={t}>
+                {t}
+                <button onClick={() => setTags(prev => prev.filter((_, j) => j !== i))} title="移除">×</button>
+              </span>
+            )) : <span className="card-hint">暂无标签 · 在下方输入第一个</span>}
+          </div>
+          <div className="tag-input">
+            <input value={input} placeholder="输入标签，回车添加…"
+              onChange={e => {
+                const v = e.target.value;
+                if (/[，,]/.test(v)) addTag(v);
+                else setInput(v);
+              }}
+              onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); addTag(input); } }} />
+          </div>
+          <div className="card-hint">人工标签受保护：actor 再次抓取该资源抓到空标签时不会覆盖此修改（非空平台标签仍会覆盖）</div>
+        </div>
+        <div className="modal-foot">
+          <button className="btn" onClick={onClose} disabled={busy}>取消</button>
+          <button className="btn primary" onClick={() => onSave(tags)} disabled={busy}>
+            {busy ? "保存中…" : tags.length ? `保存（${tags.length} 个）` : "保存（清空）"}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function ResourceDetail() {
   const { pk } = useParams();
   const page = useApi(() => api.resource(pk!), [pk]);
@@ -44,6 +98,8 @@ export function ResourceDetail() {
   const [confirmDel, setConfirmDel] = useState(false);
   const [cascade, setCascade] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [tagEdit, setTagEdit] = useState(false);
+  const [tagSaving, setTagSaving] = useState(false);
 
   const doDelete = async (resourcePk: number) => {
     setDeleting(true);
@@ -54,6 +110,20 @@ export function ResourceDetail() {
     } catch (e) {
       showToast(`删除失败：${(e as Error).message}`);
       setDeleting(false);
+    }
+  };
+
+  const doSaveTags = async (resourcePk: number, tags: string[]) => {
+    setTagSaving(true);
+    try {
+      await api.updateResource(resourcePk, { hashtags: tags });
+      showToast(tags.length ? `已保存 ${tags.length} 个标签` : "已清空标签");
+      setTagEdit(false);
+      page.reload();
+    } catch (e) {
+      showToast(`保存失败：${(e as Error).message}`);
+    } finally {
+      setTagSaving(false);
     }
   };
 
@@ -149,14 +219,21 @@ export function ResourceDetail() {
             </div>
           )}
 
-          {r.hashtags?.length > 0 && (
-            <div className="detail-sec">
-              <div className="sec-label">话题标签</div>
+          <div className="detail-sec">
+            <div className="sec-label" style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+              <span>话题标签</span>
+              <button className="btn ghost sm" onClick={() => setTagEdit(true)}>
+                <IconEdit size={12} />{r.hashtags?.length ? "编辑" : "添加"}
+              </button>
+            </div>
+            {r.hashtags?.length > 0 ? (
               <div className="res-tags" style={{ marginTop: 0 }}>
                 {r.hashtags.map(h => <span className="tag" key={h}>#{h}</span>)}
               </div>
-            </div>
-          )}
+            ) : (
+              <Empty>暂无标签 · 点击"添加"打上人工标签（可用于分类整理）</Empty>
+            )}
+          </div>
 
           {metrics.length > 0 && (
             <div className="detail-sec">
@@ -269,6 +346,16 @@ export function ResourceDetail() {
           )}
         </div>
       </div>
+
+      {tagEdit && (
+        <TagEditorDialog
+          pk={r.pk}
+          initial={r.hashtags ?? []}
+          busy={tagSaving}
+          onSave={tags => doSaveTags(r.pk, tags)}
+          onClose={() => setTagEdit(false)}
+        />
+      )}
 
       {confirmDel && (
         <ConfirmDialog

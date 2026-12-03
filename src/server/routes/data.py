@@ -1,4 +1,4 @@
-"""数据路由：/resources（查询 + 删除）· /stats · /actions-log"""
+"""数据路由：/resources（查询 + 编辑 + 删除）· /stats · /actions-log"""
 from typing import Optional
 
 from fastapi import APIRouter, Depends, Query
@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, Query
 from src.server.deps import get_storage
 from src.storage import Storage
 from src.server import errors
+from src.server.schemas import UpdateResourceRequest
 
 router = APIRouter(tags=["data"])
 
@@ -44,6 +45,18 @@ async def delete_resource(
     """删除资源：行 + 增长快照 + 话题标签，并从其余资源的谱系数组中移除引用。
     返回被删 pk 列表（cascade 时含全部后代）。"""
     result = await storage.resources.delete_resource(pk, cascade=cascade)
+    if not result:
+        raise errors.ResourceNotFound(f"Resource not found: pk={pk}")
+    return result
+
+
+@router.put("/resources/{pk}")
+async def update_resource(pk: int, body: UpdateResourceRequest,
+                          storage: Storage = Depends(get_storage)):
+    """编辑资源（目前支持 hashtags）。人工标签受保护：actor 再抓到空标签不会覆盖。"""
+    if body.hashtags is None:
+        raise errors.BadRequest("没有可更新的字段（当前仅支持 hashtags）")
+    result = await storage.resources.set_hashtags(pk, body.hashtags)
     if not result:
         raise errors.ResourceNotFound(f"Resource not found: pk={pk}")
     return result

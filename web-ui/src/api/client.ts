@@ -79,6 +79,10 @@ export const api = {
     sort?: string; limit?: number; offset?: number;
   }) => request<Paged<ResourceSummary>>(`/api/resources${qs(params)}`),
   resource: (pk: number | string) => request<ResourceDetail>(`/api/resources/${pk}`),
+  updateResource: (pk: number, body: { hashtags: string[] }) =>
+    request<{ pk: number; hashtags: string[] }>(`/api/resources/${pk}`, {
+      method: "PUT", body: JSON.stringify(body),
+    }),
   deleteResource: (pk: number, cascade = false) =>
     request<{ deleted: number[]; count: number }>(`/api/resources/${pk}${qs({ cascade: cascade ? 1 : undefined })}`, {
       method: "DELETE",

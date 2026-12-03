@@ -25,20 +25,9 @@ from src.storage.database import Database
 
 logger = logging.getLogger(__name__)
 
-_ANALYTICS_FIELDS = [
-    "view_count", "like_count", "reply_count",
-    "share_count", "bookmark_count", "referenced_count",
-]
-
-# UPDATE 分支可覆盖的列。注意：output_ids / comment_ids 不在列表 ——
-# 数组只通过 _append_ids 增量追加，重复抓取永不覆盖既有关系
-_UPDATABLE_COLUMNS = [
-    "resource_type", "resource_url", "url_normalized", "resource_content", "description",
-    "author_name", "author_display_name", "author_url",
-    "resource_create_time", "hashtags", "conditions",
-    "view_count", "like_count", "reply_count", "share_count", "bookmark_count", "referenced_count",
-    "last_seen_at", "capture_count", "last_session_id", "last_actor", "raw_json",
-]
+# UPDATE 分支逐列覆盖（见 _upsert_one 的 update_values）；output_ids / comment_ids
+# 不在其中 —— 数组只通过 _append_ids 增量追加，重复抓取永不覆盖既有关系；
+# hashtags 抓到空数组时也跳过（保留人工编辑）
 
 
 class ResourceStorage:
@@ -100,7 +89,10 @@ class ResourceStorage:
         if merged != existing:
             cur.execute(f"UPDATE resources SET {column}=? WHERE pk=?", (json.dumps(merged), pk))
 
-    def _replace_hashtags(self, cur, pk: int, r: Resource):
+    def _replace_hashtags(self, cur, pk: int, r: Resource, is_new: bool = True):
+        """重建 hashtag 索引行。抓到空标签且非新增时跳过——保留现值（可能是人工编辑）"""
+        if not is_new and not r.hashtags:
+            return
         cur.execute("DELETE FROM hashtags WHERE resource_pk=?", (pk,))
         for tag in r.hashtags:
             if tag:
@@ -196,22 +188,40 @@ class ResourceStorage:
             # tweet → article 允许升级覆盖，反向不降级（二者同源，id 相同）
             if old_type == "article" and new_type == "tweet":
                 new_type = "article"
-            sets = ", ".join(f"{c}=?" for c in _UPDATABLE_COLUMNS)
-            values = [
-                new_type, r.resource_url, url_norm, r.resource_content, r.description,
-                r.resource_author_name, r.resource_author_display_name, r.resource_author_url,
-                r.resource_create_time,
-                json.dumps(r.hashtags, ensure_ascii=False),
-                json.dumps(r.conditions or {}, ensure_ascii=False),
-                r.analytics.view_count, r.analytics.like_count, r.analytics.reply_count,
-                r.analytics.share_count, r.analytics.bookmark_count, r.analytics.referenced_count,
-                now, (row["capture_count"] if row else 0) + 1, session_id, actor,
-                r.model_dump_json(),
+            update_values = [
+                ("resource_type", new_type),
+                ("resource_url", r.resource_url),
+                ("url_normalized", url_norm),
+                ("resource_content", r.resource_content),
+                ("description", r.description),
+                ("author_name", r.resource_author_name),
+                ("author_display_name", r.resource_author_display_name),
+                ("author_url", r.resource_author_url),
+                ("resource_create_time", r.resource_create_time),
+                # 抓到空标签不覆盖 hashtags：保留现值（可能是人工编辑）
+                *([] if not r.hashtags else
+                  [("hashtags", json.dumps(r.hashtags, ensure_ascii=False))]),
+                ("conditions", json.dumps(r.conditions or {}, ensure_ascii=False)),
+                ("view_count", r.analytics.view_count),
+                ("like_count", r.analytics.like_count),
+                ("reply_count", r.analytics.reply_count),
+                ("share_count", r.analytics.share_count),
+                ("bookmark_count", r.analytics.bookmark_count),
+                ("referenced_count", r.analytics.referenced_count),
+                ("last_seen_at", now),
+                ("capture_count", (row["capture_count"] if row else 0) + 1),
+                ("last_session_id", session_id),
+                ("last_actor", actor),
+                ("raw_json", r.model_dump_json()),
             ]
-            cur.execute(f"UPDATE resources SET {sets} WHERE pk=?", (*values, pk))
+            sets = ", ".join(f"{c}=?" for c, _ in update_values)
+            cur.execute(
+                f"UPDATE resources SET {sets} WHERE pk=?",
+                (*[v for _, v in update_values], pk),
+            )
             self._append_ids(cur, pk, related_col,
                              [p for p in ordered_pks if p != pk])
-            self._replace_hashtags(cur, pk, r)
+            self._replace_hashtags(cur, pk, r, is_new=False)
             if new_type != "comment":
                 self._snapshot(cur, pk, r, now, session_id)
             counts["updated"] += 1
@@ -325,6 +335,37 @@ class ResourceStorage:
     async def delete_resource(self, pk: int, cascade: bool = False) -> Optional[Dict[str, Any]]:
         import asyncio
         return await asyncio.to_thread(self._delete_sync, pk, cascade)
+
+    # ---------- 编辑 ----------
+
+    def _set_hashtags_sync(self, pk: int, tags: List[str]) -> Optional[Dict[str, Any]]:
+        """人工编辑标签：写 hashtags 列 + 重建 hashtags 索引表（同一事务）。
+        空列表 = 显式清空。抓取侧配合：actor 抓到空标签不会覆盖现值（见 _upsert_one）。"""
+        with self.db.lock:
+            cur = self.db.conn.cursor()
+            try:
+                if not cur.execute("SELECT 1 FROM resources WHERE pk=?", (pk,)).fetchone():
+                    return None
+                cleaned: List[str] = []
+                for t in tags:
+                    t = (t or "").strip().lstrip("#")
+                    if t and t not in cleaned:
+                        cleaned.append(t)
+                cur.execute("UPDATE resources SET hashtags=? WHERE pk=?", (json.dumps(cleaned), pk))
+                cur.execute("DELETE FROM hashtags WHERE resource_pk=?", (pk,))
+                for t in cleaned:
+                    cur.execute("INSERT OR IGNORE INTO hashtags (resource_pk, tag) VALUES (?,?)", (pk, t))
+                self.db.conn.commit()
+                return {"pk": pk, "hashtags": cleaned}
+            except Exception:
+                self.db.conn.rollback()
+                raise
+            finally:
+                cur.close()
+
+    async def set_hashtags(self, pk: int, tags: List[str]) -> Optional[Dict[str, Any]]:
+        import asyncio
+        return await asyncio.to_thread(self._set_hashtags_sync, pk, tags)
 
     # ---------- 查询 ----------
 
