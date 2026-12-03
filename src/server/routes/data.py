@@ -122,6 +122,15 @@ async def stats_lineage(
     return await storage.resources.lineage(limit=limit)
 
 
+@router.get("/stats/keywords")
+async def stats_keywords(
+    limit: int = Query(60, ge=10, le=150, description="词云取前 N 个词"),
+    storage: Storage = Depends(get_storage),
+):
+    """关键词分布（词云语料）：全库 content+description 分词计频（英文单词 + 中文 bigram）"""
+    return await storage.resources.keywords(limit=limit)
+
+
 @router.get("/actions-log")
 async def actions_log(
     session_id: Optional[str] = None,

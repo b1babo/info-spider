@@ -1,7 +1,7 @@
 // 轻量 fetch 客户端：统一 /api 前缀、错误语义（非 2xx 的 detail 抛 ApiError）
 import type {
   ActionRun, ActorInfo, ActorStatsItem, BrowserExeInfo, CompositionStats, CreateProfileRequest,
-  GrowthStats, LineageItem, Paged, ProfileDetail, ProfileInfo,
+  GrowthStats, KeywordStat, LineageItem, Paged, ProfileDetail, ProfileInfo,
   ResourceDetail, ResourceSummary, RunRequest, SessionHistoryItem, SessionInfo, Stats, DailySeries,
   UpdateProfileRequest,
 } from "./types";
@@ -99,6 +99,7 @@ export const api = {
   statsActors: () => request<{ items: ActorStatsItem[] }>("/api/stats/actors"),
   statsGrowth: (movers = 10) => request<GrowthStats>(`/api/stats/growth${qs({ movers })}`),
   statsLineage: (limit = 15) => request<{ items: LineageItem[] }>(`/api/stats/lineage${qs({ limit })}`),
+  statsKeywords: (limit = 60) => request<{ items: KeywordStat[] }>(`/api/stats/keywords${qs({ limit })}`),
   actionsLog: (params: {
     session_id?: string; actor?: string; action?: string;
     limit?: number; offset?: number;

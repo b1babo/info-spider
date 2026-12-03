@@ -15,8 +15,11 @@ resources 表：全局去重 UPSERT（即存即落库）+ 查询 + 谱系。
 每次命中/插入都会：更新最新互动数据列、capture_count+1（首抓=1）、
 追加一条 analytics_history 快照（comment 类型跳过，以免刷屏）、刷新真标签。
 """
+import html
 import json
 import logging
+import re
+from collections import Counter
 from typing import Dict, Any, List, Optional
 
 from src.models import Resource, Analytics, utc_now_iso, platform_slug
@@ -28,6 +31,25 @@ logger = logging.getLogger(__name__)
 # UPDATE 分支逐列覆盖（见 _upsert_one 的 update_values）；output_ids / comment_ids
 # 不在其中 —— 数组只通过 _append_ids 增量追加，重复抓取永不覆盖既有关系；
 # hashtags 抓到空数组时也跳过（保留人工编辑）
+
+# —— 关键词词频（词云）分词器：英文单词 + 中文 bigram，共用一份停用词 ——
+_KW_WORD_RE = re.compile(r"[a-zA-Z][a-zA-Z0-9+#./_-]*")
+_KW_CJK_RE = re.compile(r"[一-鿿]+")
+# 中文 bigram 内含虚词字即丢弃（词云去噪：的/了/是/在/和…）
+_KW_CJK_STOP = set("的了是在和与或你就也都个上下里中把被到又且然后从所以因为但是要不想没我们她它这那很太")
+_KW_EN_STOP = {
+    "the", "a", "an", "and", "or", "of", "to", "in", "on", "for", "is", "are", "be",
+    "with", "as", "by", "at", "from", "this", "that", "it", "its", "you", "your",
+    "we", "our", "not", "how", "what", "why", "will", "can", "all", "more", "most",
+    "other", "than", "then", "use", "used", "using", "was", "were", "been", "they",
+    "them", "their", "he", "she", "his", "her", "has", "have", "had", "do", "does",
+    "did", "about", "up", "out", "if", "no", "so", "but", "just", "into", "over",
+    "after", "before", "when", "who", "which", "there", "here", "get", "got",
+    "these", "those", "any", "each", "such", "also", "new", "now", "some",
+    "don", "doesn", "didn", "won", "couldn", "shouldn", "ll", "ve", "would",
+    # 采集语境高频噪声
+    "http", "https", "www", "com", "html", "amp", "one", "two", "s", "t", "re",
+}
 
 
 class ResourceStorage:
@@ -749,6 +771,34 @@ class ResourceStorage:
     async def lineage(self, limit: int = 15) -> Dict[str, Any]:
         import asyncio
         return await asyncio.to_thread(self.lineage_sync, limit)
+
+    def keywords_sync(self, limit: int = 60) -> Dict[str, Any]:
+        """关键词分布（词云语料）：全库 content+description 分词计频。
+        英文按单词（小写化、≥2 字符），中文按 bigram（含虚词字的丢弃——无分词库的轻量去噪）"""
+        with self.db.lock:
+            cur = self.db.conn.cursor()
+            rows = cur.execute(
+                "SELECT resource_content, description FROM resources"
+            ).fetchall()
+            cur.close()
+        counter: Counter = Counter()
+        for r in rows:
+            # unescape 兜底：早期入库的实体残留（&amp;#x2F; 等）不进词频
+            text = html.unescape(f"{r['resource_content'] or ''} {r['description'] or ''}").lower()
+            for w in _KW_WORD_RE.findall(text):
+                w = w.strip("./_-")
+                if len(w) >= 2 and w not in _KW_EN_STOP and not w.isdigit():
+                    counter[w] += 1
+            for seg in _KW_CJK_RE.findall(text):
+                for i in range(len(seg) - 1):
+                    bg = seg[i:i + 2]
+                    if not any(c in _KW_CJK_STOP for c in bg):
+                        counter[bg] += 1
+        return {"items": [{"word": w, "count": c} for w, c in counter.most_common(limit)]}
+
+    async def keywords(self, limit: int = 60) -> Dict[str, Any]:
+        import asyncio
+        return await asyncio.to_thread(self.keywords_sync, limit)
 
     def stats_sync(self) -> Dict[str, Any]:
         with self.db.lock:

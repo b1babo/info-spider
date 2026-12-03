@@ -8,7 +8,7 @@ import { fmtNum, relTime, fmtMs } from "../lib/format";
 import { Loading, ErrorState, Empty } from "../components/ui";
 import { HBars, DailyStackChart, HistoryChart, type DailySeriesData } from "../components/charts";
 import { IconDatabase, IconTrend } from "../components/icons";
-import type { AnalyticsSnapshot, LineageItem, GrowthMover } from "../api/types";
+import type { AnalyticsSnapshot, LineageItem, GrowthMover, KeywordStat } from "../api/types";
 
 /** 发布新鲜度：稀疏 {day: n} → 近 90 天连续单序列（复用堆叠柱组件画单色直方图） */
 function freshnessSeries(hist: Record<string, number>): DailySeriesData {
@@ -76,11 +76,35 @@ function MoverRow({ m }: { m: GrowthMover }) {
   );
 }
 
+/** 词云：频次 → 字号（sqrt 缩放，线性会让头部独大）+ 灰度深浅（单 hue sequential，
+ *  双通道编码同一 magnitude）；文字始终用文本色 token，悬停看精确次数 */
+function WordCloud({ words }: { words: KeywordStat[] }) {
+  const max = words[0]?.count ?? 0;
+  const min = words[words.length - 1]?.count ?? 0;
+  const span = Math.sqrt(max) - Math.sqrt(min);
+  return (
+    <div className="cloud">
+      {words.map(w => {
+        const t = span > 0 ? (Math.sqrt(w.count) - Math.sqrt(min)) / span : 0.5;
+        return (
+          <span key={w.word} className="cloud-w" title={`${w.word} × ${w.count}`}
+                style={{
+                  fontSize: `${(12.5 + t * 11).toFixed(1)}px`,
+                  color: t > 0.66 ? "var(--text)" : t > 0.33 ? "var(--text-2)" : "var(--text-3)",
+                  fontWeight: t > 0.6 ? 600 : 450,
+                }}>{w.word}</span>
+        );
+      })}
+    </div>
+  );
+}
+
 export function Stats() {
   const comp = useApi(() => api.statsComposition(), []);
   const actors = useApi(() => api.statsActors(), []);
   const growth = useApi(() => api.statsGrowth(10), []);
   const lineage = useApi(() => api.statsLineage(15), []);
+  const kw = useApi(() => api.statsKeywords(60), []);
 
   const typeRows = (comp.data?.by_type ?? []).map(t => ({ label: typeMeta(t.type).label, value: t.count }));
   const authorRows = (comp.data?.top_authors ?? []).map(a => ({ label: a.name, value: a.count }));
@@ -150,6 +174,20 @@ export function Stats() {
               : <DailyStackChart series={freshnessSeries(comp.data.created_hist)} />}
           </div>
         </div>
+      </div>
+
+      {/* —— 关键词分布：全库文本词频词云 —— */}
+      <div className="card">
+        <div className="card-head">
+          <div>
+            <div className="card-title">关键词分布</div>
+            <div className="card-hint">全库 content + description 分词计频 · 字号/深浅 = 频次 · 悬停看次数</div>
+          </div>
+        </div>
+        {kw.error ? <ErrorState error={kw.error} onRetry={kw.reload} />
+          : !kw.data ? <div style={{ padding: 20 }}><Loading /></div>
+          : kw.data.items.length > 0 ? <WordCloud words={kw.data.items} />
+          : <Empty icon={<IconDatabase size={26} />}>还没有可统计的文本</Empty>}
       </div>
 
       {/* —— 能力健康度：action_runs 按 actor 聚合 —— */}

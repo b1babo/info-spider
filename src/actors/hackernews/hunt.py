@@ -9,6 +9,7 @@ Hacker News Actor - 纯API模式（Algolia HN Search API，免key）
 数据模型：story → post（platform=hacker_news）；评论也是资源（comment），
 HN 的 item id 全局唯一（story 与 comment 共用 id 空间），直接作平台 id。
 """
+import html
 import logging
 import re
 from typing import Any, Dict, List
@@ -22,16 +23,12 @@ logger = logging.getLogger(__name__)
 
 # HN 评论正文是 HTML（<p> 段落），落库前剥掉标签
 _TAG_RE = re.compile(r"<[^>]+>")
-# 常见 HTML 实体（评论里 <>& 出现频繁，标准库够用就不引第三方）
-_ENTITIES = {"&lt;": "<", "&gt;": ">", "&quot;": '"', "&#x27;": "'", "&#39;": "'",
-             "&amp;": "&"}
 
 
 def _strip_html(text: str) -> str:
-    """剥掉 HN 评论 HTML：标签删除、实体还原、空段落折叠"""
+    """剥掉 HN 评论 HTML：标签删除、实体还原（含 &#x2F; 等数字实体，标准库全解码）、空段落折叠"""
     out = _TAG_RE.sub("\n", text or "")
-    for k, v in _ENTITIES.items():
-        out = out.replace(k, v)
+    out = html.unescape(out)
     return re.sub(r"\n{3,}", "\n\n", out).strip()
 
 

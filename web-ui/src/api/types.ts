@@ -231,6 +231,12 @@ export interface LineageItem {
   by_platform: Record<string, number>;
 }
 
+/** GET /api/stats/keywords — 关键词分布（词云语料：全库 content+description 分词计频） */
+export interface KeywordStat {
+  word: string;
+  count: number;
+}
+
 export interface ActionRun {
   id: number;
   session_id: string;

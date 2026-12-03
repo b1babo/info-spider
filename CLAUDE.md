@@ -96,6 +96,7 @@ DELETE /api/resources/{pk}?cascade=   # 删 1 条或连同产出/评论闭包
 GET  /api/stats           GET /api/stats/daily?days=30
 GET  /api/stats/composition   GET /api/stats/actors   GET /api/stats/growth?movers=10
 GET  /api/stats/lineage?limit=15      # 构成画像/能力健康度/Δ增长追踪/词谱系产出力
+GET  /api/stats/keywords?limit=60      # 关键词词云（英文单词+中文 bigram，停用词去噪）
 GET  /api/actions-log
 ```
 
@@ -103,7 +104,7 @@ GET  /api/actions-log
 
 ## Web UI
 
-`web-ui/` — 正式控制台（React 18 + TypeScript + Vite + react-router，无 UI 库，样式为原生 CSS）。`npm run build` 产出 `web-ui/dist/`；**dist 存在时 FastAPI 自动把它挂为站点根**（`/` 即控制台，前端路由 404 回落 index.html，SPA fallback 见 `src/server/app.py`），API 端点地图挪到 `GET /api`。开发时 `npm run dev`（Vite 5173 端口，`/api` 与 `/health` 代理到 7666）。页面：总览（KPI + 30 天入库趋势 + 平台分布 + 最近执行）、资源库（筛选/搜索/排序/分页 + 高级筛选：入库时间范围·有产出/有评论）、资源详情（指标 + analytics_history 增长 + 评论 + raw JSON）、统计（类型/作者/标签分布 + 内容新鲜度直方图 + 能力健康度表 + Δ增长榜·每日新增互动 + 词谱系产出力榜）、能力（action 清单 + 运行弹层）、会话（列表 + 详情内执行 action）、连接（profile 清单 + 新增/编辑弹层 + 健康探测）。`designs/` 下为早期 HTML 原型，仅作视觉参考。
+`web-ui/` — 正式控制台（React 18 + TypeScript + Vite + react-router，无 UI 库，样式为原生 CSS）。`npm run build` 产出 `web-ui/dist/`；**dist 存在时 FastAPI 自动把它挂为站点根**（`/` 即控制台，前端路由 404 回落 index.html，SPA fallback 见 `src/server/app.py`），API 端点地图挪到 `GET /api`。开发时 `npm run dev`（Vite 5173 端口，`/api` 与 `/health` 代理到 7666）。页面：总览（KPI + 30 天入库趋势 + 平台分布 + 最近执行）、资源库（筛选/搜索/排序/分页 + 高级筛选：入库时间范围·有产出/有评论）、资源详情（指标 + analytics_history 增长 + 评论 + raw JSON）、统计（类型/作者/标签分布 + 内容新鲜度直方图 + 关键词词云 + 能力健康度表 + Δ增长榜·每日新增互动 + 词谱系产出力榜）、能力（action 清单 + 运行弹层）、会话（列表 + 详情内执行 action）、连接（profile 清单 + 新增/编辑弹层 + 健康探测）。`designs/` 下为早期 HTML 原型，仅作视觉参考。
 
 ## 开发命令
 
