@@ -116,6 +116,8 @@ _PLATFORM_SLUGS = {
     "x/twitter": "x",
     "reddit": "reddit",
     "product hunt": "product_hunt",
+    "hacker news": "hacker_news",
+    "arxiv": "arxiv",
     "google trends": "google_trends",
     "google suggest": "google_suggest",
     "google search": "google_search",

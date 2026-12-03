@@ -11,18 +11,18 @@
 
 | type | 显示名 | 大类 | 产出方 | id 形态 | 指标语义特例 |
 |---|---|---|---|---|---|
-| `keyword` | 关键词 | 关键词类 | google_suggest、google/bing search（相关搜索+查询词建档）、google_trends（输入建档+相关查询词） | `kw_<hash(词)>`（跨平台统一） | 全 0；看产出数 |
+| `keyword` | 关键词 | 关键词类 | google_suggest、google/bing search（相关搜索+查询词建档）、google_trends（输入建档+相关查询词）、hackernews.search（查询词建档）、arxiv（检索词建档） | `kw_<hash(词)>`（跨平台统一） | 全 0；看产出数 |
 | `hot_topic` | 热搜话题 | 关键词类 | twitter_trending | 空（靠 URL 去重） | reply_count = 相关推文数 |
 | `keyword_trend` | 关键词趋势 | 关键词类 | google_trends ×3 action | `gt_<词>_<range>_<geo>` | like=峰值热度、view=均值热度；conditions 记 time_range/geo |
 | `tweet` | 推文 | 内容类 | twitter_user、tweet（含回复）、random_reading | tweet rest_id | 正常 |
-| `article` | 长文 | 内容类 | twitter_article、twitter_user.fetch_articles、tweet（自动判断）、random_reading | tweet rest_id（tweet→article 可升级） | 正常 |
-| `post` | 帖子 | 内容类 | reddit ×2 | reddit 帖子 id | 正常 |
+| `article` | 长文 | 内容类 | twitter_article、twitter_user.fetch_articles、tweet（自动判断）、random_reading、rss（订阅条目）、arxiv（论文） | tweet rest_id（tweet→article 可升级）/ guid·link（rss）/ arXiv id（arxiv） | 正常（rss 条目指标全 0；arxiv rank=结果排位） |
+| `post` | 帖子 | 内容类 | reddit ×2、hackernews（story） | reddit 帖子 id / HN objectID | HN：like=points、reply=评论数 |
 | `product` | 产品 | 内容类 | product_hunt | PH 产品 id | like=votes、reply=评论数 |
-| `comment` | 评论 | 内容类 | reddit ×2、product_hunt（嵌套展开） | 平台评论 id | like=赞；**不写 analytics_history 快照** |
+| `comment` | 评论 | 内容类 | reddit ×2、product_hunt（嵌套展开）、hackernews.fetch_item（评论树） | 平台评论 id | like=赞；**不写 analytics_history 快照** |
 | `search_result` | 搜索结果 | 搜索/抽取类 | google + bing（统一） | `<hash(url)>` | 其余全 0；`rank` = SERP 排名 |
 | `people_also_ask` | 相关问题 | 搜索/抽取类 | google_search 独有（bing 的相关问题区块解析为 keyword 相关搜索；bing 的 PAA 手风琴 stub 未实现，且该区块在当前环境加载失败） | `gs_paa_<hash>` | 其余全 0；`rank` = 排名 |
 | `shopping_result` | 购物建议 | 搜索/抽取类 | google_search 独有 | `gs_rp_<hash>` | 其余全 0；`rank` = 排名 |
-| `page` | 页面 | 搜索/抽取类 | web_page_actor | `pg_<md5(url)[:12]>` | 全 0 |
+| `page` | 页面 | 搜索/抽取类 | web_page_actor、rss（订阅源本身建档为父） | `pg_<md5(url)[:12]>` | 全 0 |
 | `page_section` | 页面章节 | 搜索/抽取类 | 同上 | `pg_<base>_<rank>` | 其余全 0；`rank` = 章节序号；挂在 page 的 output_ids |
 
 ## 二、两种关系（全部在 resource 行上）
@@ -32,7 +32,7 @@
 | ① 输入→输出 | `output_ids`（JSON pk 数组） | 种子词→建议词；查询词→搜索结果/相关词/PAA/购物建议；page→章节；主推文→回复推文；评论→楼中楼；趋势词→keyword_trend+相关查询词 |
 | ② 资源→评论 | `comment_ids`（JSON pk 数组） | post→评论树、product→评论（评论本身也是行，树形靠评论自身 output_ids） |
 
-- **词谱系跨平台串联**：`keyword_id(词)` = `kw_<md5(词)[:16]>`，suggest 建议词、google/bing 的查询词与相关搜索词、trends 输入词命中同一行。例：suggest 先建「claude code」，随后 google_search 用它作查询词 → 同一行 capture_count+1，其 output_ids 同时挂建议词和搜索结果。
+- **词谱系跨平台串联**：`keyword_id(词)` = `kw_<md5(词)[:16]>`，suggest 建议词、google/bing 的查询词与相关搜索词、trends 输入词、hackernews 搜索词、arxiv 检索词命中同一行。例：suggest 先建「claude code」，随后 google_search 用它作查询词 → 同一行 capture_count+1，其 output_ids 同时挂建议词和搜索结果；arxiv 用同一词搜文献 → 论文也挂进同一词条下。
 - **输入不建档**的情形：用户主页、版块页、榜单页（输入只是导航地址，作者/来源信息在行的 author/hashtags/URL 里）；此时产出的父数组为空。
 - 反向查询（谁产出我）：`json_each(output_ids)` 扫描；详情页"谱系"区块即此。
 
@@ -46,7 +46,7 @@
 
 ## 四、各 Actor 输入输出明细
 
-约定：**输入建档** = run/action 的输入若是"内容"（词/页面/主推文）则建为父资源；**产出** = 落库 Resource（进父的 output_ids）。run 参数一律语义化（query/username/subreddit/tweet_url 等），入口 URL 由 actor 固定构建不对外暴露——`url` 键仅 web_page_actor（目标即任意 URL）。
+约定：**输入建档** = run/action 的输入若是"内容"（词/页面/主推文）则建为父资源；**产出** = 落库 Resource（进父的 output_ids）。run 参数一律语义化（query/username/subreddit/tweet_url 等），入口 URL 由 actor 固定构建不对外暴露——`url` 键仅 web_page_actor 与 rss_actor（目标即任意 URL）。
 
 ### 1. google_suggest_actor `[api]` — 关键词挖掘
 
@@ -126,6 +126,32 @@ run 时必填 query（入口 URL 由 actor 固定构建，不对外暴露；引�
 | action | 输入建档 | 产出 |
 |---|---|---|
 | `extract` | ✅ page（输入即内容：url 指向的页面建档为 page） | page_section ×N |
+
+### 14. hackernews_actor `[api]` — Hacker News（Algolia 免key）
+
+platform=`hacker_news`；story → `post`（like=points、reply=评论数）；HN item id 全局唯一（story 与 comment 共用 id 空间）直接作平台 id。
+
+| action | 输入建档 | 产出 | 评论 |
+|---|---|---|---|
+| `front_page` | ❌ 榜单不建档 | post ×N（rank=0） | — |
+| `search` | ✅ keyword（查询词） | post ×N（rank=结果排位） | — |
+| `fetch_item` | ❌ 目标帖不重建档 | post ×1（story 本身 UPSERT） | comment ×N 进 comment_ids；楼中楼递归走评论自身 output_ids |
+
+### 15. rss_actor `[api]` — RSS/Atom 订阅源（url 必填，同 web_page_actor 类）
+
+标准库双格式解析（RSS 2.0 含 dc:creator/content:encoded + Atom），不引第三方。源与条目 platform=`web`。
+
+| action | 输入建档 | 产出 |
+|---|---|---|
+| `fetch` | ✅ page（订阅源本身，id=`pg_<md5(url)[:12]>` 与 web_page_actor 同规则 → 同一 feed 重复抓取命中同一行） | article ×N（id=guid/link；hashtags=分类；指标全 0——feed 不带互动数据） |
+
+### 16. arxiv_actor `[api]` — arXiv 论文检索（export.arxiv.org 官方 API 免key）
+
+run 必填 query（检索词；cs.AI 等分类名自动转 `cat:` 限定）。platform=`arxiv`；论文 id 去版本号（v1→v2 重复抓取命中同一行）。
+
+| action | 输入建档 | 产出 | conditions |
+|---|---|---|---|
+| `search` | ✅ keyword（检索词，`kw_<hash>` 与 suggest/search/trends 同词同行） | article ×N（rank=结果排位；hashtags=arXiv 分类；author_display_name=作者列表） | query、sort、start |
 
 ## 五、UI 呈现约定（已实现）
 

@@ -54,6 +54,16 @@ profiles:
     params:
       api_key: "YOUR_PRODUCT_HUNT_API_KEY"
 
+  # --- API 模式：公开免key接口（Algolia HN / arXiv / 任意 RSS 源）---
+  - name: "hackernews"
+    mode: "api"
+
+  - name: "arxiv"
+    mode: "api"
+
+  - name: "rss"
+    mode: "api"
+
   # --- API 模式：走本地代理 ---
   - name: "api_with_proxy"
     mode: "api"

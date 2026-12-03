@@ -33,7 +33,10 @@ src/
 │   ├── google/            # trends, suggest(api), search
 │   ├── bing/              # search
 │   ├── web/               # page(通用页面抽取，任意 URL)
-│   └── product_hunt/      # hunt(api)
+│   ├── product_hunt/      # hunt(api)
+│   ├── hackernews/        # hunt(api)：Algolia 首页/搜索(词建父)/单帖评论树
+│   ├── rss/               # feed(api)：RSS 2.0+Atom 双格式，源建父 page，条目→article
+│   └── arxiv/             # papers(api)：论文检索，query 建父 keyword(词谱系串联)
 ├── browser/connector.py   # BrowserConnection: CDP 连接 + context/page 生命周期
 ├── profiles/manager.py    # ProfileManager: 占用锁(409)/健康探测/列表
 ├── sessions/
@@ -71,7 +74,7 @@ src/
 
 ### 数据模型 (`src/models.py`)
 
-`Resource`（`resource_type` 必填枚举 + `platform` slug + `Analytics` + `conditions` + 内存嵌套 `comment_resource`）、`Author`、`Analytics`（7 项指标，含 `rank` = SERP 排名/章节序号，非搜索类恒 0）、`Profile`、`DedupConfig`、`AppConfig`。平台 slug：x / reddit / product_hunt / google_trends / google_suggest / google_search / bing / web。
+`Resource`（`resource_type` 必填枚举 + `platform` slug + `Analytics` + `conditions` + 内存嵌套 `comment_resource`）、`Author`、`Analytics`（7 项指标，含 `rank` = SERP 排名/章节序号，非搜索类恒 0）、`Profile`、`DedupConfig`、`AppConfig`。平台 slug：x / reddit / product_hunt / hacker_news / arxiv / google_trends / google_suggest / google_search / bing / web（RSS 源与条目归 web）。
 
 **关系模型（定稿见 `docs/schema-design.md`）**：资源间的全部联系 = 两个正向 id 数组——`output_ids`（输入→输出：词生词、查询→结果、页→章节、推文→回复、楼中楼）与 `comment_ids`（评论也是资源，入主表）。没有关系表、没有 comments 附表。actor 采集时把输入建档为父资源（keyword/page/主推文），调 `session.save_resources(children, parent_resource=父)` 由 storage 维护数组；`keyword_id(词)` 让 suggest/search/trends 的同一个词命中同一行（词谱系跨平台串联）。
 
@@ -124,6 +127,8 @@ python main.py --check-profile twitter   # CDP 探测 → online/offline
 # 会话生命周期
 python main.py --run twitter_user_actor --profile twitter --params '{"username": "elonmusk"}'
 python main.py --run web_page_actor --profile twitter --url https://example.com/article   # 通用页面抽取才传 url
+python main.py --run arxiv_actor --profile arxiv --params '{"query": "attention is all you need"}'   # api 免key
+python main.py --run rss_actor --profile rss --url https://hnrss.org/frontpage   # 目标即任意 feed 地址
 python main.py --session sess_xxx --action scroll_and_extract \
   --action-params '{"scroll_times": 20, "max": 100}'
 python main.py --session sess_xxx --close
@@ -149,7 +154,7 @@ class MyPlatformActor(BaseActor):
     actor_name = "my_platform_actor"
     actor_description = "我的平台 Actor · 固定入口 https://myplatform.com/<username>"
     mode = "browser"                     # 或 "api"
-    # 入口 URL 由 actor 构建：语义参数必填（url 键不出现；仅 web_page_actor 这类"目标即任意 URL"才声明）
+    # 入口 URL 由 actor 构建：语义参数必填（url 键不出现；仅 web_page_actor / rss_actor 这类"目标即任意 URL"才声明）
     run_schema = {
         "params": [{"name": "username", "type": "string", "required": True,
                     "description": "用户名"}],
@@ -216,6 +221,9 @@ profiles:
   - name: "product_hunt"
     mode: "api"
     params: { api_key: "..." }
+
+  - name: "hackernews"          # 公开免key接口（Algolia HN / arXiv / 任意 RSS 同理）
+    mode: "api"
 
   - name: "api_with_proxy"
     mode: "api"

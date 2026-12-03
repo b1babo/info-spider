@@ -11,6 +11,8 @@ export const PLATFORMS: PlatformMeta[] = [
   { id: "x", label: "Twitter/X", color: "var(--p-x)", mark: "X" },
   { id: "reddit", label: "Reddit", color: "var(--p-reddit)", mark: "r/" },
   { id: "product_hunt", label: "Product Hunt", color: "var(--p-ph)", mark: "P" },
+  { id: "hacker_news", label: "Hacker News", color: "var(--p-hn)", mark: "Y" },
+  { id: "arxiv", label: "arXiv", color: "var(--p-arxiv)", mark: "aX" },
   { id: "google_trends", label: "Google Trends", color: "var(--p-gt)", mark: "G" },
   { id: "google_suggest", label: "Google Suggest", color: "var(--p-gs)", mark: "G" },
   { id: "google_search", label: "Google Search", color: "var(--p-gsearch)", mark: "G" },
