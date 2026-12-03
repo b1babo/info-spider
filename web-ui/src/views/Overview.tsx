@@ -1,18 +1,20 @@
-// 总览：KPI（真实 /api/stats）+ 30 天入库趋势（/api/stats/daily）+ 平台分布 + 最近执行
+// 总览：KPI（真实 /api/stats）+ 30 天入库趋势（/api/stats/daily）+ 平台分布 + 高互动 Top 5 + 最近执行
+import { Link } from "react-router-dom";
 import { api } from "../api/client";
 import { useApi } from "../hooks/useApi";
 import { platformMeta, PLATFORMS } from "../lib/platforms";
 import { fmtNum } from "../lib/format";
-import { StatCard, Loading, ErrorState } from "../components/ui";
+import { StatCard, Loading, ErrorState, Empty } from "../components/ui";
 import { HBars, DailyStackChart, type DailySeriesData } from "../components/charts";
 import { RunsTable } from "../components/RunsTable";
-import { IconDatabase, IconTrend, IconTasks, IconHeart } from "../components/icons";
+import { IconDatabase, IconTrend, IconTasks, IconHeart, IconArrowRight } from "../components/icons";
 
 export function Overview() {
   const stats = useApi(() => api.stats(), []);
   const daily = useApi(() => api.statsDaily(30), []);
   const runs = useApi(() => api.actionsLog({ limit: 8 }), []);
   const sessions = useApi(() => api.sessions(), []);
+  const top = useApi(() => api.resources({ sort: "likes", limit: 8 }), []);
 
   if (stats.error) return <div className="view-wrap fade-in" data-screen-label="总览"><ErrorState error={stats.error} onRetry={stats.reload} /></div>;
   if (!stats.data) return <div className="view-wrap fade-in" data-screen-label="总览"><Loading /></div>;
@@ -52,6 +54,8 @@ export function Overview() {
       const p = platformMeta(slug);
       return { label: p.label, value, color: p.color };
     });
+  // 高互动 Top 5（likes>0 过滤，防止全 0 库里出现一排 0 点赞的行）
+  const topItems = (top.data?.items ?? []).filter(r => (r.analytics?.likes ?? 0) > 0).slice(0, 5);
 
   return (
     <div className="view-wrap fade-in" data-screen-label="总览">
@@ -106,17 +110,55 @@ export function Overview() {
         </div>
       </div>
 
-      <div className="card">
-        <div className="card-head">
-          <div>
-            <div className="card-title">最近执行</div>
-            <div className="card-hint">每次 action 执行的记录 · 对应 action_runs 表</div>
+      <div className="grid-3b">
+        <div className="card">
+          <div className="card-head">
+            <div>
+              <div className="card-title">最近执行</div>
+              <div className="card-hint">每次 action 执行的记录 · 对应 action_runs 表</div>
+            </div>
+          </div>
+          <div style={{ marginTop: 8 }}>
+            {runs.data
+              ? <RunsTable runs={runs.data.items} limit={8} />
+              : <Loading />}
           </div>
         </div>
-        <div style={{ marginTop: 8 }}>
-          {runs.data
-            ? <RunsTable runs={runs.data.items} limit={8} />
-            : <Loading />}
+        <div className="card">
+          <div className="card-head">
+            <div className="card-title">高互动资源</div>
+            <Link to="/resources?sort=likes" className="btn ghost"
+                  style={{ height: 26, fontSize: 12, display: "inline-flex", alignItems: "center", gap: 4 }}>
+              查看更多<IconArrowRight size={13} />
+            </Link>
+          </div>
+          <div style={{ marginTop: 8 }}>
+            {top.data
+              ? (topItems.length > 0
+                  ? topItems.map((r, i) => {
+                      const p = platformMeta(r.platform);
+                      const author = r.author?.display_name || r.author?.name;
+                      return (
+                        <Link key={r.pk} to={`/resources/${r.pk}`} className="res-row"
+                              style={{ padding: "10px 20px", gap: 10, alignItems: "center" }}>
+                          <span className="num" style={{ color: "var(--text-3)", fontSize: 12, width: 14, flex: "none" }}>{i + 1}</span>
+                          <div className="res-main" style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+                            <div style={{ fontSize: 12.5, fontWeight: 530, display: "-webkit-box", WebkitLineClamp: 1, WebkitBoxOrient: "vertical", overflow: "hidden", lineHeight: 1.5 }}>
+                              {(r.content || r.description || r.id).split("\n")[0]}
+                            </div>
+                            <div style={{ fontSize: 11, color: "var(--text-3)" }}>
+                              {author ?? p.label}{author ? ` · ${p.label}` : ""}
+                            </div>
+                          </div>
+                          <span className="num" style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 12, color: "var(--text-2)", flex: "none" }}>
+                            <IconHeart size={12} />{fmtNum(r.analytics.likes)}
+                          </span>
+                        </Link>
+                      );
+                    })
+                  : <Empty>还没有带互动指标的资源</Empty>)
+              : <Loading />}
+          </div>
         </div>
       </div>
     </div>

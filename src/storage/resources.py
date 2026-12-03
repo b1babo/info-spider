@@ -463,11 +463,27 @@ class ResourceStorage:
                 f"SELECT * FROM resources {where_sql} ORDER BY {order} LIMIT ? OFFSET ?",
                 (*args, limit, offset)
             ).fetchall()
+            # 批量取本页资源的点赞快照序列（时间升序）——列表行 sparkline 用，
+            # 不进 _row_to_summary（谱系等其余摘要不携带）
+            likes_hist: Dict[int, List[int]] = {}
+            pks = [r["pk"] for r in rows]
+            if pks:
+                ph = ",".join("?" * len(pks))
+                for h in cur.execute(
+                    f"SELECT resource_pk, like_count FROM analytics_history "
+                    f"WHERE resource_pk IN ({ph}) ORDER BY resource_pk, id",
+                    pks,
+                ).fetchall():
+                    likes_hist.setdefault(h["resource_pk"], []).append(h["like_count"])
             cur.close()
+
+        items = [self._row_to_summary(r) for r in rows]
+        for s in items:
+            s["likes_history"] = (likes_hist.get(s["pk"]) or [])[-12:]
 
         return {
             "total": total,
-            "items": [self._row_to_summary(r) for r in rows],
+            "items": items,
             "limit": limit, "offset": offset,
         }
 

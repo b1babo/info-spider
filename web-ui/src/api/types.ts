@@ -120,6 +120,8 @@ export interface ResourceSummary {
   last_seen_at: string;
   capture_count: number;
   analytics: Analytics;
+  /** 点赞快照序列（时间升序，最近 12 条）——列表行 sparkline 用，仅列表接口返回 */
+  likes_history?: number[];
 }
 
 export interface AnalyticsSnapshot {

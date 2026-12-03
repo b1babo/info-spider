@@ -1,6 +1,6 @@
 // 资源库：平台 × 类型双维筛选 + 搜索（防抖）+ 排序 + 分页；行点击进详情 /resources/{pk}，行内可删除
 import { useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { api } from "../api/client";
 import { useApi } from "../hooks/useApi";
 import { platformMeta, PLATFORMS } from "../lib/platforms";
@@ -8,6 +8,8 @@ import { typeMeta, metricsFor, RESOURCE_TYPES } from "../lib/resourceTypes";
 import { fmtNum, relTime } from "../lib/format";
 import { Empty, Loading, ErrorState, ConfirmDialog } from "../components/ui";
 import { IconSearch, IconHeart, IconReply, IconEye, IconDatabase, IconExternal, IconTrash } from "../components/icons";
+import { Sparkline } from "../components/charts";
+import { ExportMenu } from "../components/ExportMenu";
 import { useToast } from "../components/Toast";
 import type { ResourceSummary } from "../api/types";
 
@@ -21,11 +23,14 @@ const SORTS = [
 
 export function Library() {
   const nav = useNavigate();
+  // 深链排序（如总览"查看更多"的 /resources?sort=likes）；非法值回落默认
+  const [sp] = useSearchParams();
+  const spSort = sp.get("sort");
   const [platform, setPlatform] = useState("");
   const [resourceType, setResourceType] = useState("");
   const [qInput, setQInput] = useState("");
   const [q, setQ] = useState("");
-  const [sort, setSort] = useState("last_seen");
+  const [sort, setSort] = useState(SORTS.some(s => s.id === spSort) ? spSort! : "last_seen");
   const [offset, setOffset] = useState(0);
 
   useEffect(() => {
@@ -71,6 +76,12 @@ export function Library() {
         <div>
           <div className="topbar-title">资源库</div>
           <div className="topbar-sub">共 {fmtNum(total)} 条资源 · SQLite 全局去重，重复抓取只更新指标</div>
+        </div>
+        <div className="topbar-actions">
+          <ExportMenu
+            filters={{ platform: platform || undefined, resource_type: resourceType || undefined,
+                       q: q || undefined, sort }}
+            count={total} />
         </div>
       </div>
 
@@ -118,7 +129,14 @@ export function Library() {
                   const metrics = metricsFor(r.resource_type);
                   const author = r.author?.display_name || r.author?.name;
                   return (
-                    <div className="res-row" key={r.pk} onClick={() => nav(`/resources/${r.pk}`)}>
+                    <div className="res-row" key={r.pk} role="link" tabIndex={0}
+                         onClick={() => nav(`/resources/${r.pk}`)}
+                         onKeyDown={e => { if (e.key === "Enter") nav(`/resources/${r.pk}`); }}>
+                      {/* 行首平台色块（设计稿 PlatformMark）：26×26 色底 + 平台缩写，一眼分平台 */}
+                      <span className="pmark" title={p.label}
+                            style={{ width: 26, height: 26, borderRadius: 7, background: p.color, fontSize: 13 }}>
+                        {p.mark}
+                      </span>
                       <div className="res-main">
                         <div className="res-meta">
                           <span className="pchip tinted" style={{ ["--pc" as string]: p.color }}>
@@ -129,7 +147,7 @@ export function Library() {
                           <span>·</span>
                           <span>{relTime(r.last_seen_at)}捕获</span>
                         </div>
-                        <div className="res-content">{r.content?.slice(0, 160) || r.description || r.id}</div>
+                        <div className="res-content">{r.content || r.description || r.id}</div>
                         {r.hashtags?.length > 0 && (
                           <div className="res-tags">
                             {r.hashtags.slice(0, 5).map(h => <span className="tag" key={h}>#{h}</span>)}
@@ -147,6 +165,12 @@ export function Library() {
                             return <span key={m.key}>{m.key === "views" ? <IconEye size={13} /> : m.key === "likes" ? <IconHeart size={13} /> : <IconReply size={13} />}{m.label} {fmtNum(v)}</span>;
                           })}
                         </div>
+                        {/* 点赞增长迷你折线（likes_history 来自列表接口附带） */}
+                        {(r.likes_history ?? []).some(v => v > 0) && (
+                          <div title="点赞增长（多次抓取历史）">
+                            <Sparkline data={r.likes_history!} color={p.color} w={64} h={18} />
+                          </div>
+                        )}
                         <div className="res-time" style={{ display: "flex", alignItems: "center", gap: 8 }}>
                           捕获 {r.capture_count} 次
                           <button className="btn ghost sm" title="删除该资源"

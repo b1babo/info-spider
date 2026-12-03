@@ -4,19 +4,13 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { api } from "../api/client";
 import { useApi } from "../hooks/useApi";
 import { platformMeta } from "../lib/platforms";
-import { typeMeta, metricsFor, type MetricKey } from "../lib/resourceTypes";
-import { fmtNum, fmtDate, fmtTime, fmtStamp } from "../lib/format";
+import { typeMeta, metricsFor } from "../lib/resourceTypes";
+import { fmtNum, fmtDate, fmtTime } from "../lib/format";
 import { Loading, ErrorState, Empty, CopyButton, ConfirmDialog } from "../components/ui";
+import { HistoryChart } from "../components/charts";
 import { useToast } from "../components/Toast";
 import { IconBack, IconExternal, IconHeart, IconTrash } from "../components/icons";
 import type { ResourceSummary } from "../api/types";
-
-/** MetricKey → analytics_history 快照列（蛇形，均为数值列）；历史表列 = 该类型的指标子集 */
-const SNAP_COL: Record<MetricKey, "view_count" | "like_count" | "reply_count" | "share_count"
-  | "bookmark_count" | "referenced_count" | "rank"> = {
-  views: "view_count", likes: "like_count", replies: "reply_count",
-  shares: "share_count", bookmarks: "bookmark_count", references: "referenced_count", rank: "rank",
-};
 
 /** 谱系区块里的可跳转资源行 */
 function LineageRow({ r }: { r: ResourceSummary }) {
@@ -108,8 +102,6 @@ export function ResourceDetail() {
   const [confirmDel, setConfirmDel] = useState(false);
   const [cascade, setCascade] = useState(false);
   const [deleting, setDeleting] = useState(false);
-  // 增长历史当前查看的指标（null = 未选 → 首要指标；切换 chips 写入）
-  const [histKey, setHistKey] = useState<MetricKey | null>(null);
 
   const doDelete = async (resourcePk: number) => {
     setDeleting(true);
@@ -137,17 +129,9 @@ export function ResourceDetail() {
   const p = platformMeta(r.platform);
   const t = typeMeta(r.resource_type);
   const metrics = metricsFor(r.resource_type);
-  const metricCols = metrics.map(m => ({ m, col: SNAP_COL[m.key] }));
   const author = r.author?.display_name || r.author?.name;
   const conditions = Object.entries(r.conditions ?? {});
   const hasHistory = (r.history?.length ?? 0) > 0;
-  // 增长历史（rail 条形行式）：每快照一行，值 = 选中指标（默认首要指标，chips 可切换；
-  // 快照本就存全 7 指标，切换只是换列，零额外请求），条长 = 值占序列最大值的比例（自带走势轮廓）
-  const histMetric = metricCols.find(c => c.m.key === histKey) ?? metricCols[0];
-  const histRows = hasHistory && histMetric
-    ? r.history!.slice().reverse().map(h => ({ h, v: h[histMetric.col] ?? 0 }))
-    : [];
-  const histMax = Math.max(...histRows.map(x => x.v), 1);
 
   return (
     <div className="view-wrap fade-in" data-screen-label="资源详情">
@@ -174,11 +158,12 @@ export function ResourceDetail() {
       <div className="detail-grid">
         <div className="card detail-main">
           <div className="author-line">
+            {/* 头像 = 作者名首字母；无作者的资源（搜索结果/关键词）回落平台缩写（同列表行首色块） */}
             <div className="avatar" style={{ background: p.color, color: "#fff", display: "flex", alignItems: "center", justifyContent: "center", fontWeight: 650 }}>
-              {(author ?? "?").slice(0, 1).toUpperCase()}
+              {author ? author.slice(0, 1).toUpperCase() : p.mark}
             </div>
             <div>
-              <div className="author-name">{author ?? `${t.label} · ${p.label}`}</div>
+              <div className="author-name">{author || `${t.label} · ${p.label}`}</div>
               {r.author?.name && <div className="author-handle mono">@{r.author.name}</div>}
             </div>
           </div>
@@ -285,31 +270,13 @@ export function ResourceDetail() {
               </div>
             </div>
           )}
-          {metrics.length > 0 && histMetric && (
+          {metrics.length > 0 && (
             <div className="card rail-card">
-              <div className="sec-label">增长历史 · {r.history?.length ?? 0} 次（{histMetric.m.label}）</div>
+              <div className="sec-label">增长历史</div>
               {hasHistory ? (
-                <>
-                  {/* 多指标时给出切换 chips（单指标类型如 search_result 的排名则不渲染） */}
-                  {metrics.length > 1 && (
-                    <div className="hist-chips">
-                      {metrics.map(m => (
-                        <button key={m.key}
-                                className={m.key === histMetric.m.key ? "hist-chip on" : "hist-chip"}
-                                onClick={() => setHistKey(m.key)}>{m.label}</button>
-                      ))}
-                    </div>
-                  )}
-                  <div className="hist-list">
-                    {histRows.map(({ h, v }, i) => (
-                      <div className="hist-row" key={i}>
-                        <span className="hist-time">{fmtStamp(h.captured_at)}</span>
-                        <span className="hist-bar"><i style={{ width: `${Math.max(v / histMax * 100, 2)}%` }} /></span>
-                        <span className="hist-val">{fmtNum(v)}</span>
-                      </div>
-                    ))}
-                  </div>
-                </>
+                <div style={{ marginTop: 4 }}>
+                  <HistoryChart history={r.history!} metrics={metrics} />
+                </div>
               ) : (
                 <div className="card-hint" style={{ marginTop: 8 }}>还没有快照 · 再次抓取该资源后会记录增长</div>
               )}
