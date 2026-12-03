@@ -5,7 +5,7 @@ import { useApi, usePoll } from "../hooks/useApi";
 import { Badge, ModeBadge, Loading, ErrorState, Empty, copyText } from "../components/ui";
 import { useToast } from "../components/Toast";
 import { relTime } from "../lib/format";
-import { IconPlug, IconRefresh } from "../components/icons";
+import { IconPlug, IconRefresh, IconCopy } from "../components/icons";
 
 function healthBadge(h: string) {
   if (h === "online") return <Badge tone="on">在线</Badge>;
@@ -56,6 +56,10 @@ export function Profiles() {
                 <div>
                   <div className="card-title mono" style={{ display: "flex", alignItems: "center", gap: 8 }}>
                     {p.name}
+                    <button className="icon-btn sm" title="复制名称"
+                      onClick={() => copyText(p.name, showToast, "已复制 profile 名")}>
+                      <IconCopy size={12} />
+                    </button>
                     {p.busy ? (
                       <Badge tone="run" pulse title={(p.busy_sessions ?? []).join(", ")}>
                         占用中 · {p.busy_count ?? 0}/{p.max_sessions ?? 3}
@@ -76,6 +80,9 @@ export function Profiles() {
                       {relTime(p.checked_at)}检测
                     </span>
                   )}
+                  <button className="btn sm" title="健康探测" disabled={checking === p.name} onClick={() => check(p.name)}>
+                    <IconRefresh size={11} />{checking === p.name ? "探测中…" : "探测"}
+                  </button>
                 </div>
               </div>
               <div style={{ padding: "0 20px 16px" }}>
@@ -86,12 +93,6 @@ export function Profiles() {
                       ? compat.map(a => <span className="tag mono" key={a.name} style={{ color: "var(--text-2)", background: "var(--surface-2)" }}>{a.name}</span>)
                       : <span className="card-hint">无（模式不匹配的 actor 不可用此连接）</span>}
                   </span>
-                </div>
-                <div className="conn-line" style={{ marginTop: 12, display: "flex", gap: 8 }}>
-                  <button className="btn" disabled={checking === p.name} onClick={() => check(p.name)}>
-                    <IconRefresh size={12} />{checking === p.name ? "探测中…" : "健康探测"}
-                  </button>
-                  <button className="btn ghost" onClick={() => copyText(p.name, showToast, "已复制 profile 名")}>复制名称</button>
                 </div>
               </div>
             </div>
