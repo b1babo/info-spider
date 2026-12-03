@@ -32,13 +32,14 @@ CREATE TABLE IF NOT EXISTS resources (
     share_count           INTEGER NOT NULL DEFAULT 0,
     bookmark_count        INTEGER NOT NULL DEFAULT 0,
     referenced_count      INTEGER NOT NULL DEFAULT 0,
+    rank                  INTEGER NOT NULL DEFAULT 0,        -- 搜索结果位置（SERP rank），非搜索类恒 0
     -- 抓取轨迹
     first_seen_at         TEXT NOT NULL,
     last_seen_at          TEXT NOT NULL,
     capture_count         INTEGER NOT NULL DEFAULT 1,
     last_session_id       TEXT NOT NULL DEFAULT '',
     last_actor            TEXT NOT NULL DEFAULT '',
-    raw_json              TEXT NOT NULL                    -- 完整 Resource（media/urls/is_pinned 等）
+    raw_json              TEXT NOT NULL                    -- 完整 Resource（resource_links/is_pinned 等只存这里，不设列）
 );
 -- id 不设 UNIQUE：关键词 kw_<hash> 需要跨 platform 命中同一条（词谱系），
 -- 去重由代码按 (platform,id) → 全局 id → url 三级匹配负责
@@ -59,7 +60,8 @@ CREATE TABLE IF NOT EXISTS analytics_history (
     reply_count  INTEGER NOT NULL DEFAULT 0,
     share_count  INTEGER NOT NULL DEFAULT 0,
     bookmark_count INTEGER NOT NULL DEFAULT 0,
-    referenced_count INTEGER NOT NULL DEFAULT 0
+    referenced_count INTEGER NOT NULL DEFAULT 0,
+    rank         INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_history_resource ON analytics_history(resource_pk);
 CREATE INDEX IF NOT EXISTS idx_history_captured ON analytics_history(captured_at);

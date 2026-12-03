@@ -7,7 +7,7 @@ from typing import List, Dict, Any, Optional
 from playwright.async_api import Page, Response
 
 from src.actors.base import BaseActor
-from src.models import Resource, Author, Analytics, ResourceMedia
+from src.models import Resource, Author, Analytics, ResourceLink
 from src import utils
 from src.utils import HumanUtils
 
@@ -264,9 +264,11 @@ class RedditCommunityActor(BaseActor):
                 resource_author_display_name=author.author_display_name,
                 resource_author_url=author.author_url,
                 analytics=analytics,
-                resource_media=media,
+                resource_links=(
+                    media
+                    + ([ResourceLink(type="link", url=content_href, expanded_url=content_href)] if content_href else [])
+                ),
                 resource_create_time=created_at,
-                urls=[{"url": content_href, "expanded_url": content_href}] if content_href else []
             )
 
             return resource
@@ -275,7 +277,7 @@ class RedditCommunityActor(BaseActor):
             logger.error(f"解析详情页出错 {page.url}: {e}")
             return None
 
-    async def _extract_media(self, post_element) -> List[ResourceMedia]:
+    async def _extract_media(self, post_element) -> List[ResourceLink]:
         """提取媒体"""
         media = []
         try:
@@ -283,13 +285,13 @@ class RedditCommunityActor(BaseActor):
             for img in images:
                 src = await img.get_attribute("src")
                 if src:
-                    media.append(ResourceMedia(media_type="image", media_url=src))
+                    media.append(ResourceLink(type="image", url=src))
 
             post_type = await post_element.get_attribute("post-type")
             if post_type == "video":
                 content_href = await post_element.get_attribute("content-href")
                 if content_href:
-                    media.append(ResourceMedia(media_type="video", media_url=content_href))
+                    media.append(ResourceLink(type="video", url=content_href))
         except Exception as e:
             logger.warning(f"提取媒体失败: {e}")
         return media

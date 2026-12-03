@@ -22,6 +22,8 @@ class Analytics(MyBase):
     share_count: int = 0
     bookmark_count: int = 0
     referenced_count: int = 0
+    # 搜索结果在结果页中的位置（SERP rank，1 = 第一名）；非搜索类资源恒 0
+    rank: int = 0
 
 
 class Author(BaseModel):
@@ -36,9 +38,13 @@ class Author(BaseModel):
     description: str = ""
 
 
-class ResourceMedia(MyBase):
-    media_type: str = ""
-    media_url: str = ""
+class ResourceLink(MyBase):
+    """从 resource content 中提取的链接实体（正文外链/图片/视频/引用溯源，
+    twitter entities 家族同构归一）。渲染方式（画廊/列表/溯源）由 UI 按 type 分桶"""
+    type: str = ""            # link | image | video | quoted_tweet | retweeted_tweet | conversation_thread
+    url: str = ""             # 主地址（图片 CDN / 最高码率 mp4 / 展开后外链 / 溯源推文地址）
+    expanded_url: str = ""    # twitter t.co 展开地址（仅 link 有意义）
+    author: str = ""          # 溯源条目的来源作者（非溯源为空）
 
 
 # resource_type 只描述"我是什么"，必填枚举（见 docs/schema-design.md）：
@@ -79,9 +85,10 @@ class ResourceBase(MyBase):
 
     resource_platform: str = ""
 
-    urls: List = Field(default_factory=list)
+    # 从 content 提取的链接实体（外链/图片/视频/溯源，见 ResourceLink）。
+    # 注意与 resource_url 区分：后者是资源自身的地址
+    resource_links: List[ResourceLink] = Field(default_factory=list)
 
-    resource_media: List[ResourceMedia] = Field(default_factory=list)
     hashtags: List[str] = Field(default_factory=list)
 
     resource_create_time: Optional[str] = None

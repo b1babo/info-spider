@@ -63,7 +63,7 @@
 | `resource_content` | TEXT | 正文 / 词本身 / snippet / 时间线摘要 |
 | `description` | TEXT | 标题 / 预览 / 描述 |
 | `hashtags` | TEXT(JSON) | **只装真标签**（reddit Flair、PH topics）；词性内容一律走关系 |
-| `raw_json` | TEXT | 模型完整 JSON（`urls`、`resource_media`、`is_pinned` 等只存在这里，不设列） |
+| `raw_json` | TEXT | 模型完整 JSON（`resource_links`、`is_pinned` 等只存在这里，不设列） |
 
 ### 作者
 
@@ -77,8 +77,13 @@
 ### 互动指标（INTEGER，默认 0；挪用语义在 UI typeMeta 层改标签）
 
 ```
-view_count  like_count  reply_count  share_count  bookmark_count  referenced_count
+view_count  like_count  reply_count  share_count  bookmark_count  referenced_count  rank
 ```
+
+`rank` = 位置类指标：搜索结果的 SERP 排名（第 1 名 = 1）、页面章节序号；非搜索类恒 0。
+（搜索位置原来错放在 urls 里，已迁入；原 `urls` + `resource_media` 已合并为
+`resource_links`（List[ResourceLink]，type = link/image/video/quoted_tweet/…）——
+从 content 提取的链接实体统一入口，渲染方式由 UI 按 type 分桶）
 
 ### 时间与统计
 
@@ -120,7 +125,7 @@ view_count  like_count  reply_count  share_count  bookmark_count  referenced_cou
 | keyword_trend | `time_range`、`geo` |
 | keyword（suggest 产出） | `language`、扩展模式（alphabet/questions/modifiers） |
 | keyword（related_search 来源） | 无需（引擎在 platform，查询词在父） |
-| search_result / PAA / shopping_result | 无需（查询词在父；rank 在 raw_json 的 urls 里） |
+| search_result / PAA / shopping_result | 无需（查询词在父；rank 是指标，在 analytics） |
 | 其余 | 空 |
 
 ## 六、写入编排（storage.save_resources）
@@ -159,7 +164,7 @@ view_count  like_count  reply_count  share_count  bookmark_count  referenced_cou
 |---|---|
 | `comments` | **废除**（评论升级为主表 comment 资源） |
 | `hashtags` | 保留（真标签索引） |
-| `analytics_history` | 保留（6 指标增长快照；comment 资源跳过快照以免噪音） |
+| `analytics_history` | 保留（7 指标增长快照；comment 资源跳过快照以免噪音） |
 | `action_runs` | **完全不动**——纯执行日志（总览页/会话历史继续用），血缘不再依赖它 |
 
 ## 九、与当前实现的差异（实施清单）

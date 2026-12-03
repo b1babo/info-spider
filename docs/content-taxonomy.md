@@ -19,11 +19,11 @@
 | `post` | 帖子 | 内容类 | reddit ×2 | reddit 帖子 id | 正常 |
 | `product` | 产品 | 内容类 | product_hunt | PH 产品 id | like=votes、reply=评论数 |
 | `comment` | 评论 | 内容类 | reddit ×2、product_hunt（嵌套展开） | 平台评论 id | like=赞；**不写 analytics_history 快照** |
-| `search_result` | 搜索结果 | 搜索/抽取类 | google + bing（统一） | `<hash(url)>` | 全 0；rank 在 raw_json 的 urls 里 |
-| `people_also_ask` | 相关问题 | 搜索/抽取类 | google_search 独有（bing 的相关问题区块解析为 keyword 相关搜索；bing 的 PAA 手风琴 stub 未实现，且该区块在当前环境加载失败） | `gs_paa_<hash>` | 全 0 |
-| `shopping_result` | 购物建议 | 搜索/抽取类 | google_search 独有 | `gs_rp_<hash>` | 全 0 |
+| `search_result` | 搜索结果 | 搜索/抽取类 | google + bing（统一） | `<hash(url)>` | 其余全 0；`rank` = SERP 排名 |
+| `people_also_ask` | 相关问题 | 搜索/抽取类 | google_search 独有（bing 的相关问题区块解析为 keyword 相关搜索；bing 的 PAA 手风琴 stub 未实现，且该区块在当前环境加载失败） | `gs_paa_<hash>` | 其余全 0；`rank` = 排名 |
+| `shopping_result` | 购物建议 | 搜索/抽取类 | google_search 独有 | `gs_rp_<hash>` | 其余全 0；`rank` = 排名 |
 | `page` | 页面 | 搜索/抽取类 | web_page_actor | `pg_<md5(url)[:12]>` | 全 0 |
-| `page_section` | 页面章节 | 搜索/抽取类 | 同上 | `pg_<base>_<rank>` | 全 0；挂在 page 的 output_ids |
+| `page_section` | 页面章节 | 搜索/抽取类 | 同上 | `pg_<base>_<rank>` | 其余全 0；`rank` = 章节序号；挂在 page 的 output_ids |
 
 ## 二、两种关系（全部在 resource 行上）
 
@@ -42,7 +42,7 @@
 |---|---|
 | keyword_trend | `time_range`、`geo` |
 | keyword（suggest 产出） | `language`、`expand`（alphabet/questions/modifiers） |
-| 其余 | 空（查询词在父，rank 在 raw_json.urls） |
+| 其余 | 空（查询词在父；rank 是 analytics 指标，不进 conditions） |
 
 ## 四、各 Actor 输入输出明细
 
@@ -88,7 +88,7 @@ run 时必填 query（入口 URL 由 actor 固定构建，不对外暴露；引�
 | action | 输入建档 | 产出 |
 |---|---|---|
 | `fetch_tweets` | — | 仅导航 /with_replies，无产出 |
-| `scroll_and_extract` | ❌ 主页不建档 | tweet ×N（引用/转推/线程来源记在 urls JSON；fetch_body=true 时长文另存 article） |
+| `scroll_and_extract` | ❌ 主页不建档 | tweet ×N（引用/转推/线程来源记在 resource_links，type=quoted_tweet 等；fetch_body=true 时长文另存 article） |
 | `fetch_articles` | ❌ | article ×N |
 | `intercept_response` | — | 开关 |
 
@@ -129,7 +129,7 @@ run 时必填 query（入口 URL 由 actor 固定构建，不对外暴露；引�
 
 ## 五、UI 呈现约定（已实现）
 
-- **typeMeta 查表**（`web-ui/src/lib/resourceTypes.ts`）：每类型的显示名/大类/指标子集——hot_topic 的 reply 列显示"相关推文"，keyword_trend 显示"峰值/均值热度"，comment 显示"赞"，全 0 类型隐藏指标区
+- **typeMeta 查表**（`web-ui/src/lib/resourceTypes.ts`）：每类型的显示名/大类/指标子集——hot_topic 的 reply 列显示"相关推文"，keyword_trend 显示"峰值/均值热度"，comment 显示"赞"，搜索系显示"排名"（rank 指标），page_section 显示"章节序号"，全 0 类型隐藏指标区；详情页增长历史表按同一指标子集动态渲染列
 - **资源库**：平台 × 类型双维筛选 chips；行卡片对词类资源优先显示"产出 n / 评论 n"
 - **详情页谱系区块**：父资源（json_each 反查一跳）→ 本资源 → 产出（output_ids）→ 评论（comment_ids），全部可点击跳转；右栏显示采集条件（conditions）
 

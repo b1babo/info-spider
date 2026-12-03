@@ -692,13 +692,9 @@ class GoogleSearchActor(BaseActor):
                 resource_content=result.snippet,
                 description=result.title,
                 resource_platform="Google Search",
-                analytics=Analytics(
-                    view_count=0,
-                    like_count=0,
-                    reply_count=0
-                )
+                # rank = 结果在 SERP 中的位置（第 rank 名）；互动类指标搜索结果恒 0
+                analytics=Analytics(rank=result.rank),
             )
-            resource.urls = [{"type": "search_result", "rank": result.rank, "display_url": result.display_url}]
             resources.append(resource)
 
         # 相关搜索词：本质是 keyword（与 suggest 词同 id 规则，词谱系串联）
@@ -713,13 +709,8 @@ class GoogleSearchActor(BaseActor):
                 resource_content=related.query,
                 description="相关搜索词",
                 resource_platform="Google Search",
-                analytics=Analytics(
-                    view_count=0,
-                    like_count=0,
-                    reply_count=0
-                )
+                analytics=Analytics(rank=related.rank),
             )
-            resource.urls = [{"type": "related_search", "rank": related.rank, "query": related.query}]
             resources.append(resource)
 
         # People also ask 结果
@@ -734,13 +725,8 @@ class GoogleSearchActor(BaseActor):
                 resource_content="",
                 description=paa.question,
                 resource_platform="Google Search",
-                analytics=Analytics(
-                    view_count=0,
-                    like_count=0,
-                    reply_count=0
-                )
+                analytics=Analytics(rank=paa.rank),
             )
-            resource.urls = [{"type": "people_also_ask", "rank": paa.rank, "question": paa.question}]
             resources.append(resource)
 
         # Find related products 结果
@@ -752,13 +738,8 @@ class GoogleSearchActor(BaseActor):
                 resource_content="",
                 description=product.display_text,
                 resource_platform="Google Search",
-                analytics=Analytics(
-                    view_count=0,
-                    like_count=0,
-                    reply_count=0
-                )
+                analytics=Analytics(rank=product.rank),
             )
-            resource.urls = [{"type": "related_product", "rank": product.rank, "query": product.query}]
             resources.append(resource)
 
         return resources

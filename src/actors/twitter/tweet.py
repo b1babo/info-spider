@@ -11,7 +11,7 @@ import jmespath
 from playwright.async_api import Response
 
 from src.actors.base import BaseActor
-from src.models import Resource, Author, Analytics, ResourceMedia
+from src.models import Resource, Author, Analytics, ResourceLink
 from src.utils import HumanUtils
 
 logger = logging.getLogger(__name__)
@@ -402,13 +402,13 @@ class TwitterTweetActor(BaseActor):
                 pass
 
             # 提取 URL
-            urls = []
+            links = []
             try:
                 link_elems = await session.page.query_selector_all('[data-testid="tweet"] a')
                 for link in link_elems[:10]:
                     href = await link.get_attribute('href')
                     if href and href.startswith('http'):
-                        urls.append({"url": href, "expanded_url": href})
+                        links.append(ResourceLink(type="link", url=href, expanded_url=href))
             except:
                 pass
 
@@ -437,7 +437,7 @@ class TwitterTweetActor(BaseActor):
                 resource_type="tweet",
                 resource_create_time=create_time,
                 analytics=analytics,
-                urls=urls,
+                resource_links=links,
                 hashtags=hashtags
             )
 
@@ -567,11 +567,11 @@ class TwitterTweetActor(BaseActor):
 
             resource_content = "\n\n".join(parts).strip()
 
-            # 提取媒体
-            media = []
+            # 提取媒体（封面图）
+            links = []
             cover_url = jmespath.search('cover_media.media_info.original_img_url', article)
             if cover_url:
-                media.append(ResourceMedia(media_type="image", media_url=cover_url))
+                links.append(ResourceLink(type="image", url=cover_url))
 
             resource = Resource(
                 id=tweet_rest_id,
@@ -583,7 +583,7 @@ class TwitterTweetActor(BaseActor):
                 resource_author_name=author_info.get('author_name', ''),
                 resource_author_display_name=author_info.get('author_display_name', ''),
                 resource_author_url=author_info.get('author_url', ''),
-                resource_media=media,
+                resource_links=links,
                 analytics=analytics,
                 resource_create_time=legacy.get("created_at", ""),
             )

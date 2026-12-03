@@ -7,7 +7,7 @@ import logging
 from typing import List, Dict, Any, Optional
 
 from src.actors.base import BaseActor
-from src.models import Resource, Author, Analytics, ResourceMedia
+from src.models import Resource, Author, Analytics, ResourceLink
 from src import utils
 from src.utils import HumanUtils
 
@@ -235,10 +235,10 @@ class RedditPostActor(BaseActor):
                 reply_count=utils.convert_to_number(comment_count)
             )
 
-            # 提取 URL
-            urls = []
+            # 提取 URL（正文外链）
+            links = []
             if content_href:
-                urls.append({"url": content_href, "expanded_url": content_href})
+                links.append(ResourceLink(type="link", url=content_href, expanded_url=content_href))
 
             resource = Resource(
                 id=post_id,
@@ -250,9 +250,8 @@ class RedditPostActor(BaseActor):
                 resource_author_display_name=author_name,
                 resource_author_url=f"https://www.reddit.com/user/{author_name}/",
                 analytics=analytics,
-                resource_media=media,
                 resource_create_time=created_at,
-                urls=urls,
+                resource_links=media + links,
                 hashtags=hashtags
             )
 
@@ -262,7 +261,7 @@ class RedditPostActor(BaseActor):
             logger.error(f"Error extracting post from page: {e}")
             return None
 
-    async def _extract_media(self, post_element) -> List[ResourceMedia]:
+    async def _extract_media(self, post_element) -> List[ResourceLink]:
         """提取媒体（与 RedditCommunityActor 完全一致）"""
         media = []
         try:
@@ -270,13 +269,13 @@ class RedditPostActor(BaseActor):
             for img in images:
                 src = await img.get_attribute("src")
                 if src:
-                    media.append(ResourceMedia(media_type="image", media_url=src))
+                    media.append(ResourceLink(type="image", url=src))
 
             post_type = await post_element.get_attribute("post-type")
             if post_type == "video":
                 content_href = await post_element.get_attribute("content-href")
                 if content_href:
-                    media.append(ResourceMedia(media_type="video", media_url=content_href))
+                    media.append(ResourceLink(type="video", url=content_href))
         except Exception as e:
             logger.warning(f"提取媒体失败: {e}")
         return media

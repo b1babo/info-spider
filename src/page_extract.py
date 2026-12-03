@@ -5,7 +5,7 @@
 
 - ``page``：页面本身（description=页面标题，resource_content=meta description）
 - ``page_section``：每条 H2 章节，description=章节标题，resource_content=正文要点，
-  ``urls=[{"type": "page_section", "rank", "heading"}]``；章节 pk 进 page 的 output_ids
+  ``analytics.rank``=章节序号；章节 pk 进 page 的 output_ids
 
 zed-agent 侧（serp.fetch_page_content）消费返回的 {title, meta_description,
 sections} 还原正文。与搜索结果抽取（scroll_and_extract）互不干扰。
@@ -112,8 +112,7 @@ def page_resources(result: Dict[str, Any], platform: str) -> Tuple[Resource, Lis
                 resource_content=sec.get("body", "")[:_SECTION_BODY_LIMIT],
                 description=sec.get("heading", ""),
                 resource_platform=platform,
-                analytics=Analytics(),
-                urls=[{"type": "page_section", "rank": rank, "heading": sec.get("heading", "")}],
+                analytics=Analytics(rank=rank),
             )
         )
     return page, sections

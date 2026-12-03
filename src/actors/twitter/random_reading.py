@@ -7,7 +7,7 @@ from typing import List, Dict, Any
 from playwright.async_api import Response
 
 from src.actors.base import BaseActor
-from src.models import Resource, Author, Analytics, ResourceMedia
+from src.models import Resource, Author, Analytics
 from src import utils
 
 import jmespath

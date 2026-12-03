@@ -16,7 +16,7 @@ import jmespath
 from playwright.async_api import Response
 
 from src.actors.base import BaseActor
-from src.models import Resource, Author, Analytics, ResourceMedia
+from src.models import Resource, Author, Analytics, ResourceLink
 from src import utils
 from src.utils import HumanUtils
 
@@ -251,10 +251,10 @@ class TwitterArticleActor(BaseActor):
             )
 
             # 媒体：封面 + 正文图片
-            media: List[ResourceMedia] = []
+            links: List[ResourceLink] = []
             cover_url = jmespath.search('cover_media.media_info.original_img_url', article)
             if cover_url:
-                media.append(ResourceMedia(media_type="image", media_url=cover_url))
+                links.append(ResourceLink(type="image", url=cover_url))
 
             title = article.get('title', '') or ''
             preview = article.get('preview_text', '') or ''
@@ -265,10 +265,10 @@ class TwitterArticleActor(BaseActor):
 
             # 重建正文 Markdown
             body_md = ""
-            inline_media: List[ResourceMedia] = []
+            inline_media: List[ResourceLink] = []
             if full_body and content_state.get('blocks'):
                 body_md, inline_media = draftjs_to_markdown(content_state, media_entities)
-                media.extend(inline_media)
+                links.extend(inline_media)
 
             # 拼接完整 Markdown
             parts = []
@@ -290,7 +290,7 @@ class TwitterArticleActor(BaseActor):
                 resource_author_name=author.author_name,
                 resource_author_display_name=author.author_display_name,
                 resource_author_url=author.author_url,
-                resource_media=media,
+                resource_links=links,
                 analytics=analytics,
                 resource_create_time=legacy.get("created_at", ""),
             )
@@ -325,7 +325,7 @@ class TwitterArticleActor(BaseActor):
                 if updated:
                     # 保留原 metadata 字段，覆盖正文相关
                     resource.resource_content = updated.resource_content
-                    resource.resource_media = updated.resource_media
+                    resource.resource_links = updated.resource_links
                     logger.info(f"[article][正文] 成功: {resource.id} (正文 {len(updated.resource_content)} 字符)")
                     continue
             logger.warning(f"[article][正文] 失败（正文为空）: {resource.id}")
@@ -407,7 +407,7 @@ def draftjs_to_markdown(content_state: dict, media_entities: list) -> tuple:
     """将 X 文章的 Draft.js content_state 重建为 Markdown。
 
     Returns:
-        (markdown_str, [ResourceMedia])  正文内引用的图片列表
+        (markdown_str, [ResourceLink])  正文内引用的图片列表
     """
     blocks = content_state.get('blocks', []) or []
     # entityMap 是列表，entityRanges.key 是该列表的整数索引（不是实体的 "key" 字段）
@@ -420,7 +420,7 @@ def draftjs_to_markdown(content_state: dict, media_entities: list) -> tuple:
         if mid and url:
             media_url_by_id[str(mid)] = url
 
-    inline_media: List[ResourceMedia] = []
+    inline_media: List[ResourceLink] = []
     out_lines: List[str] = []
 
     for block in blocks:
@@ -484,7 +484,7 @@ def _apply_inline_entities(text, entity_ranges, entity_map, media_url_by_id, inl
         elif etype == 'MEDIA':
             url = _resolve_media_url(entity, media_url_by_id)
             if url:
-                inline_media.append(ResourceMedia(media_type="image", media_url=url))
+                inline_media.append(ResourceLink(type="image", url=url))
                 result += f"\n\n![image]({url})\n\n"
             else:
                 result += segment
@@ -507,7 +507,7 @@ def _render_atomic(block, entity_map, media_url_by_id, inline_media) -> Optional
         if etype == 'MEDIA':
             url = _resolve_media_url(entity, media_url_by_id)
             if url:
-                inline_media.append(ResourceMedia(media_type="image", media_url=url))
+                inline_media.append(ResourceLink(type="image", url=url))
                 parts.append(f"![image]({url})")
         elif etype == 'MARKDOWN':
             md = edata.get('markdown', '')

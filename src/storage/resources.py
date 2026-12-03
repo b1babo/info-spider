@@ -71,11 +71,11 @@ class ResourceStorage:
         a: Analytics = r.analytics
         cur.execute(
             "INSERT INTO analytics_history (resource_pk, captured_at, session_id, "
-            "view_count, like_count, reply_count, share_count, bookmark_count, referenced_count) "
-            "VALUES (?,?,?,?,?,?,?,?,?)",
+            "view_count, like_count, reply_count, share_count, bookmark_count, referenced_count, rank) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?)",
             (pk, now, session_id,
              a.view_count, a.like_count, a.reply_count,
-             a.share_count, a.bookmark_count, a.referenced_count)
+             a.share_count, a.bookmark_count, a.referenced_count, a.rank)
         )
 
     def _append_ids(self, cur, pk: int, column: str, new_pks: List[int]):
@@ -208,6 +208,7 @@ class ResourceStorage:
                 ("share_count", r.analytics.share_count),
                 ("bookmark_count", r.analytics.bookmark_count),
                 ("referenced_count", r.analytics.referenced_count),
+                ("rank", r.analytics.rank),
                 ("last_seen_at", now),
                 ("capture_count", (row["capture_count"] if row else 0) + 1),
                 ("last_session_id", session_id),
@@ -233,9 +234,9 @@ class ResourceStorage:
             "resource_url, url_normalized, resource_content, description, "
             "author_name, author_display_name, author_url, "
             "resource_create_time, hashtags, output_ids, comment_ids, conditions, "
-            "view_count, like_count, reply_count, share_count, bookmark_count, referenced_count, "
+            "view_count, like_count, reply_count, share_count, bookmark_count, referenced_count, rank, "
             "first_seen_at, last_seen_at, capture_count, last_session_id, last_actor, raw_json) "
-            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (
                 r.id, platform, r.resource_type,
                 r.resource_url, url_norm, r.resource_content, r.description,
@@ -247,6 +248,7 @@ class ResourceStorage:
                 json.dumps(r.conditions or {}, ensure_ascii=False),
                 r.analytics.view_count, r.analytics.like_count, r.analytics.reply_count,
                 r.analytics.share_count, r.analytics.bookmark_count, r.analytics.referenced_count,
+                r.analytics.rank,
                 now, now, 1, session_id, actor,
                 r.model_dump_json(),
             )
@@ -394,6 +396,7 @@ class ResourceStorage:
                 "views": row["view_count"], "likes": row["like_count"],
                 "replies": row["reply_count"], "shares": row["share_count"],
                 "bookmarks": row["bookmark_count"], "references": row["referenced_count"],
+                "rank": row["rank"],
             },
         }
 
@@ -485,7 +488,7 @@ class ResourceStorage:
                 return None
             history = cur.execute(
                 "SELECT captured_at, session_id, view_count, like_count, reply_count, "
-                "share_count, bookmark_count, referenced_count "
+                "share_count, bookmark_count, referenced_count, rank "
                 "FROM analytics_history WHERE resource_pk=? ORDER BY captured_at ASC", (pk,)
             ).fetchall()
             output_ids = json.loads(row["output_ids"] or "[]")

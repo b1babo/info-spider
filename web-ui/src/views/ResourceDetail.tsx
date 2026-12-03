@@ -4,13 +4,20 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { api } from "../api/client";
 import { useApi } from "../hooks/useApi";
 import { platformMeta } from "../lib/platforms";
-import { typeMeta, metricsFor } from "../lib/resourceTypes";
+import { typeMeta, metricsFor, type MetricKey } from "../lib/resourceTypes";
 import { fmtNum, fmtDate, fmtTime } from "../lib/format";
 import { Loading, ErrorState, Empty, CopyButton, ConfirmDialog } from "../components/ui";
 import { Sparkline } from "../components/charts";
 import { useToast } from "../components/Toast";
-import { IconBack, IconExternal, IconEye, IconHeart, IconReply, IconShare, IconBookmark, IconWeb, IconTrash, IconEdit } from "../components/icons";
+import { IconBack, IconExternal, IconEye, IconHeart, IconReply, IconShare, IconBookmark, IconWeb, IconTrash, IconEdit, IconTrend } from "../components/icons";
 import type { ResourceSummary } from "../api/types";
+
+/** MetricKey → analytics_history 快照列（蛇形，均为数值列）；历史表列 = 该类型的指标子集 */
+const SNAP_COL: Record<MetricKey, "view_count" | "like_count" | "reply_count" | "share_count"
+  | "bookmark_count" | "referenced_count" | "rank"> = {
+  views: "view_count", likes: "like_count", replies: "reply_count",
+  shares: "share_count", bookmarks: "bookmark_count", references: "referenced_count", rank: "rank",
+};
 
 function MetricCell({ label, value }: { label: string; value: number }) {
   return (
@@ -141,6 +148,8 @@ export function ResourceDetail() {
   const p = platformMeta(r.platform);
   const t = typeMeta(r.resource_type);
   const metrics = metricsFor(r.resource_type);
+  const metricCols = metrics.map(m => ({ m, col: SNAP_COL[m.key] }));
+  const showLikesTrend = metrics.some(m => m.key === "likes");
   const author = r.author?.display_name || r.author?.name;
   const likesSeries = (r.history ?? []).slice().reverse().map(h => h.like_count);
   const conditions = Object.entries(r.conditions ?? {});
@@ -247,7 +256,7 @@ export function ResourceDetail() {
           {metrics.length > 0 && (
             <div className="detail-sec">
               <div className="sec-label">增长历史 · 共 {r.history?.length ?? 0} 次快照（捕获 {r.capture_count} 次）</div>
-            {hasHistory && (r.history?.length ?? 0) > 1 && (
+            {hasHistory && showLikesTrend && (r.history?.length ?? 0) > 1 && (
               <div style={{ margin: "4px 0 10px", display: "flex", alignItems: "center", gap: 10 }}>
                 <span className="card-hint">点赞走势</span>
                 <Sparkline data={likesSeries} color="var(--accent)" w={220} h={36} />
@@ -258,21 +267,22 @@ export function ResourceDetail() {
                 <table className="tbl compact">
                   <thead>
                     <tr>
-                      <th>快照时间</th><th style={{ textAlign: "right" }}>浏览</th><th style={{ textAlign: "right" }}>点赞</th>
-                      <th style={{ textAlign: "right" }}>回复</th><th style={{ textAlign: "right" }}>分享</th>
-                      <th style={{ textAlign: "right" }}>收藏</th><th style={{ textAlign: "right" }}>引用</th>
+                      <th>快照时间</th>
+                      {metricCols.map(({ m }) => (
+                        <th key={m.key} style={{ textAlign: "right" }}>{m.label}</th>
+                      ))}
                     </tr>
                   </thead>
                   <tbody>
                     {r.history.slice().reverse().map((h, i) => (
                       <tr key={i}>
                         <td className="sub">{fmtDate(h.captured_at)} {fmtTime(h.captured_at)}</td>
-                        <td className="num" style={{ textAlign: "right" }}>{fmtNum(h.view_count)}</td>
-                        <td className="num" style={{ textAlign: "right", fontWeight: 600 }}>{fmtNum(h.like_count)}</td>
-                        <td className="num" style={{ textAlign: "right" }}>{fmtNum(h.reply_count)}</td>
-                        <td className="num" style={{ textAlign: "right" }}>{fmtNum(h.share_count)}</td>
-                        <td className="num" style={{ textAlign: "right" }}>{fmtNum(h.bookmark_count)}</td>
-                        <td className="num" style={{ textAlign: "right" }}>{fmtNum(h.referenced_count)}</td>
+                        {metricCols.map(({ m, col }) => (
+                          <td key={m.key} className="num"
+                              style={{ textAlign: "right", fontWeight: m.key === "likes" ? 600 : undefined }}>
+                            {fmtNum(h[col])}
+                          </td>
+                        ))}
                       </tr>
                     ))}
                   </tbody>
@@ -337,7 +347,8 @@ export function ResourceDetail() {
                   <span key={m.key}>
                     {m.key === "views" ? <IconEye size={13} /> : m.key === "likes" ? <IconHeart size={13} />
                       : m.key === "replies" ? <IconReply size={13} /> : m.key === "shares" ? <IconShare size={13} />
-                      : m.key === "bookmarks" ? <IconBookmark size={13} /> : <IconWeb size={13} />}
+                      : m.key === "bookmarks" ? <IconBookmark size={13} /> : m.key === "rank" ? <IconTrend size={13} />
+                      : <IconWeb size={13} />}
                     {" "}{m.label} {fmtNum(r.analytics?.[m.key] ?? 0)}
                   </span>
                 ))}

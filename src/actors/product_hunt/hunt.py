@@ -11,7 +11,7 @@ from typing import List, Dict, Any
 from datetime import datetime, timedelta, timezone
 
 from src.actors.base import BaseActor
-from src.models import Resource, Author, Analytics, ResourceMedia
+from src.models import Resource, Author, Analytics, ResourceLink
 from src import utils
 
 from src.actors.product_hunt.api_client import ProductHunt
@@ -174,19 +174,13 @@ class ProductHuntActor(BaseActor):
     def _parse_product(self, product: dict) -> Resource:
         """解析单个产品数据"""
         try:
-            # 解析媒体
-            resource_media = []
+            # 解析媒体（截图 / 演示视频）
+            links = []
             for media_item in product.get("media", []):
                 if media_item.get("type", "") == "image":
-                    resource_media.append(ResourceMedia(
-                        media_type="image",
-                        media_url=media_item.get("url", "")
-                    ))
+                    links.append(ResourceLink(type="image", url=media_item.get("url", "")))
                 elif media_item.get("type", "") == "video":
-                    resource_media.append(ResourceMedia(
-                        media_type="video",
-                        media_url=media_item.get("videoUrl", "")
-                    ))
+                    links.append(ResourceLink(type="video", url=media_item.get("videoUrl", "")))
 
             # 解析主题标签
             topics = []
@@ -236,7 +230,7 @@ class ProductHuntActor(BaseActor):
                     reply_count=product.get('commentsCount', 0)
                 ),
                 comment_resource=comments,
-                resource_media=resource_media
+                resource_links=links
             )
 
         except Exception as e:

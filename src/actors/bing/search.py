@@ -509,13 +509,9 @@ class BingSearchActor(BaseActor):
                 resource_content=result.snippet,
                 description=result.title,
                 resource_platform="Bing Search",
-                analytics=Analytics(
-                    view_count=0,
-                    like_count=0,
-                    reply_count=0
-                )
+                # rank = 结果在 SERP 中的位置（第 rank 名）；互动类指标搜索结果恒 0
+                analytics=Analytics(rank=result.rank),
             )
-            resource.urls = [{"type": "search_result", "rank": result.rank, "url": result.url}]
             resources.append(resource)
 
         # 相关搜索词：本质是 keyword（与 suggest 词同 id 规则，词谱系串联）
@@ -530,13 +526,8 @@ class BingSearchActor(BaseActor):
                 resource_content=related.query,
                 description="相关搜索词",
                 resource_platform="Bing Search",
-                analytics=Analytics(
-                    view_count=0,
-                    like_count=0,
-                    reply_count=0
-                )
+                analytics=Analytics(rank=related.rank),
             )
-            resource.urls = [{"type": "related_search", "rank": related.rank, "query": related.query}]
             resources.append(resource)
 
         # 人们也在问结果
@@ -551,13 +542,8 @@ class BingSearchActor(BaseActor):
                 resource_content="",
                 description=paa.question,
                 resource_platform="Bing Search",
-                analytics=Analytics(
-                    view_count=0,
-                    like_count=0,
-                    reply_count=0
-                )
+                analytics=Analytics(rank=paa.rank),
             )
-            resource.urls = [{"type": "people_also_ask", "rank": paa.rank, "question": paa.question}]
             resources.append(resource)
 
         return resources

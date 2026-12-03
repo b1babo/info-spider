@@ -71,7 +71,7 @@ src/
 
 ### 数据模型 (`src/models.py`)
 
-`Resource`（`resource_type` 必填枚举 + `platform` slug + `Analytics` + `conditions` + 内存嵌套 `comment_resource`）、`Author`、`Analytics`（6 项指标）、`Profile`、`DedupConfig`、`AppConfig`。平台 slug：x / reddit / product_hunt / google_trends / google_suggest / google_search / bing / web。
+`Resource`（`resource_type` 必填枚举 + `platform` slug + `Analytics` + `conditions` + 内存嵌套 `comment_resource`）、`Author`、`Analytics`（7 项指标，含 `rank` = SERP 排名/章节序号，非搜索类恒 0）、`Profile`、`DedupConfig`、`AppConfig`。平台 slug：x / reddit / product_hunt / google_trends / google_suggest / google_search / bing / web。
 
 **关系模型（定稿见 `docs/schema-design.md`）**：资源间的全部联系 = 两个正向 id 数组——`output_ids`（输入→输出：词生词、查询→结果、页→章节、推文→回复、楼中楼）与 `comment_ids`（评论也是资源，入主表）。没有关系表、没有 comments 附表。actor 采集时把输入建档为父资源（keyword/page/主推文），调 `session.save_resources(children, parent_resource=父)` 由 storage 维护数组；`keyword_id(词)` 让 suggest/search/trends 的同一个词命中同一行（词谱系跨平台串联）。
 

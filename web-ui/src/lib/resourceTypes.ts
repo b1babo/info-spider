@@ -1,6 +1,6 @@
 // 资源类型元数据（对标 platforms.ts 的 platformMeta）：
 // 每种 resource_type 的显示名 / 大类 / 有意义的指标子集（语义挪用在展示层改名）
-export type MetricKey = "views" | "likes" | "replies" | "shares" | "bookmarks" | "references";
+export type MetricKey = "views" | "likes" | "replies" | "shares" | "bookmarks" | "references" | "rank";
 
 export interface TypeMeta {
   id: string;
@@ -26,12 +26,16 @@ export const RESOURCE_TYPES: TypeMeta[] = [
   { id: "product", label: "产品", group: "内容类" },
   { id: "comment", label: "评论", group: "内容类",
     metrics: [{ key: "likes", label: "赞" }] },
-  // 搜索/抽取类
-  { id: "search_result", label: "搜索结果", group: "搜索/抽取类", hideMetrics: true },
-  { id: "people_also_ask", label: "相关问题", group: "搜索/抽取类", hideMetrics: true },
-  { id: "shopping_result", label: "购物建议", group: "搜索/抽取类", hideMetrics: true },
+  // 搜索/抽取类（rank = SERP 位置 / 章节序号，第 1 名 = 1；其余指标搜索结果恒 0）
+  { id: "search_result", label: "搜索结果", group: "搜索/抽取类",
+    metrics: [{ key: "rank", label: "排名" }] },
+  { id: "people_also_ask", label: "相关问题", group: "搜索/抽取类",
+    metrics: [{ key: "rank", label: "排名" }] },
+  { id: "shopping_result", label: "购物建议", group: "搜索/抽取类",
+    metrics: [{ key: "rank", label: "排名" }] },
   { id: "page", label: "页面", group: "搜索/抽取类", hideMetrics: true },
-  { id: "page_section", label: "页面章节", group: "搜索/抽取类", hideMetrics: true },
+  { id: "page_section", label: "页面章节", group: "搜索/抽取类",
+    metrics: [{ key: "rank", label: "章节序号" }] },
 ];
 
 const TYPE_MAP: Record<string, TypeMeta> = Object.fromEntries(

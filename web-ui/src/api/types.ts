@@ -99,6 +99,8 @@ export interface Analytics {
   shares: number;
   bookmarks: number;
   references: number;
+  /** 搜索结果位置（SERP rank，1 = 第一名）；非搜索类恒 0 */
+  rank: number;
 }
 
 export interface ResourceSummary {
@@ -129,6 +131,7 @@ export interface AnalyticsSnapshot {
   share_count: number;
   bookmark_count: number;
   referenced_count: number;
+  rank: number;
 }
 
 export interface ResourceDetail extends ResourceSummary {
