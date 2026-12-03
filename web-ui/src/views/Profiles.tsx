@@ -1,10 +1,11 @@
 // 连接（profiles）：卡片展示健康状态/占用 + 探测 + 兼容能力
 import { useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { api } from "../api/client";
 import { useApi, usePoll } from "../hooks/useApi";
 import { Badge, ModeBadge, Loading, ErrorState, Empty, copyText } from "../components/ui";
 import { useToast } from "../components/Toast";
-import { relTime } from "../lib/format";
+import { relTime, fmtUptime } from "../lib/format";
 import { IconPlug, IconRefresh, IconCopy } from "../components/icons";
 
 function healthBadge(h: string) {
@@ -15,8 +16,10 @@ function healthBadge(h: string) {
 
 export function Profiles() {
   const { showToast } = useToast();
+  const nav = useNavigate();
   const page = usePoll(() => api.profiles(), [], 4000); // 轮询：占用/健康状态实时反映服务器端变化
   const actors = useApi(() => api.actors(), []);
+  const sessions = usePoll(() => api.sessions(), [], 4000); // 占用会话的运行信息（actor/时长）
   const [checking, setChecking] = useState<string | null>(null);
 
   if (page.error) return <div className="view-wrap fade-in" data-screen-label="连接"><div className="card"><ErrorState error={page.error} onRetry={page.reload} /></div></div>;
@@ -25,6 +28,7 @@ export function Profiles() {
   const profiles = page.data.profiles;
   const online = profiles.filter(p => p.health === "online").length;
   const busy = profiles.filter(p => p.busy).length;
+  const sessMap = new Map((sessions.data?.sessions ?? []).map(s => [s.session_id, s]));
 
   const check = async (name: string) => {
     setChecking(name);
@@ -52,25 +56,14 @@ export function Profiles() {
           const compat = (actors.data?.actors ?? []).filter(a => a.mode === p.mode);
           return (
             <div className="card profile-card" key={p.name}>
-              <div className="card-head">
-                <div>
-                  <div className="card-title mono" style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                    {p.name}
-                    <button className="icon-btn sm" title="复制名称"
-                      onClick={() => copyText(p.name, showToast, "已复制 profile 名")}>
-                      <IconCopy size={12} />
-                    </button>
-                    {p.busy ? (
-                      <Badge tone="run" pulse title={(p.busy_sessions ?? []).join(", ")}>
-                        占用中 · {p.busy_count ?? 0}/{p.max_sessions ?? 3}
-                      </Badge>
-                    ) : (p.busy_count ?? 0) > 0 && (
-                      <Badge tone="ghost" title={(p.busy_sessions ?? []).join(", ")}>
-                        占用 {p.busy_count}/{p.max_sessions ?? 3}
-                      </Badge>
-                    )}
-                  </div>
-                  <div className="card-hint mono">{p.target}</div>
+              {/* 单行头部：名字 | mode/健康/探测 —— 两端同一水平线 */}
+              <div className="card-head profile-head">
+                <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
+                  <span className="card-title mono">{p.name}</span>
+                  <button className="icon-btn sm" title="复制名称"
+                    onClick={() => copyText(p.name, showToast, "已复制 profile 名")}>
+                    <IconCopy size={12} />
+                  </button>
                 </div>
                 <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                   <ModeBadge mode={p.mode} />
@@ -85,15 +78,34 @@ export function Profiles() {
                   </button>
                 </div>
               </div>
-              <div style={{ padding: "0 20px 16px" }}>
-                <div className="health-line">
-                  <span className="card-hint">兼容能力</span>
-                  <span style={{ display: "flex", gap: 5, flexWrap: "wrap" }}>
-                    {compat.length > 0
-                      ? compat.map(a => <span className="tag mono" key={a.name} style={{ color: "var(--text-2)", background: "var(--surface-2)" }}>{a.name}</span>)
-                      : <span className="card-hint">无（模式不匹配的 actor 不可用此连接）</span>}
-                  </span>
-                </div>
+              <div className="card-hint mono profile-target">{p.target}</div>
+
+              <div className="health-line">
+                <span className="card-hint">兼容能力</span>
+                <span style={{ display: "flex", gap: 5, flexWrap: "wrap", justifyContent: "flex-end" }}>
+                  {compat.length > 0
+                    ? compat.map(a => <span className="tag mono" key={a.name} style={{ color: "var(--text-2)", background: "var(--surface-2)" }}>{a.name}</span>)
+                    : <span className="card-hint">无（模式不匹配的 actor 不可用此连接）</span>}
+                </span>
+              </div>
+
+              {/* 占用槽位：正在使用该 profile 的会话（最多展示 3 个，点击进详情） */}
+              <div className="health-line">
+                <span className="card-hint">占用 {p.busy_count ?? 0}/{p.max_sessions ?? 3}</span>
+                <span style={{ display: "flex", flexDirection: "column", gap: 5, alignItems: "flex-end" }}>
+                  {(p.busy_sessions ?? []).length > 0
+                    ? p.busy_sessions!.slice(0, 3).map(sid => {
+                        const s = sessMap.get(sid);
+                        return (
+                          <button className="occ-session" key={sid} title="查看会话详情"
+                            onClick={() => nav(`/sessions/${sid}`)}>
+                            <span className="mono">{sid}</span>
+                            {s && <span className="card-hint">{s.actor} · {fmtUptime(s.uptime_seconds)}</span>}
+                          </button>
+                        );
+                      })
+                    : <span className="card-hint">空闲</span>}
+                </span>
               </div>
             </div>
           );
