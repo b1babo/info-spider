@@ -47,6 +47,14 @@ export function fmtTime(s: string | number | null | undefined): string {
   return `${p(d.getUTCHours())}:${p(d.getUTCMinutes())}:${p(d.getUTCSeconds())}`;
 }
 
+/** 快照时间短格式："12-03 14:22"（UTC；右栏增长历史表的紧凑时间列） */
+export function fmtStamp(s: string | null | undefined): string {
+  const d = parseTime(s);
+  if (!d) return "—";
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${p(d.getUTCMonth() + 1)}-${p(d.getUTCDate())} ${p(d.getUTCHours())}:${p(d.getUTCMinutes())}`;
+}
+
 /** 秒 → "38 秒" / "1 分 28 秒" */
 export function fmtDur(sec: number): string {
   if (sec < 60) return `${sec} 秒`;
