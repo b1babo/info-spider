@@ -22,6 +22,12 @@ class RedditCommunityActor(BaseActor):
     actor_name = "reddit_community_actor"
     actor_description = "Reddit社区帖子操作Actor"
     mode = "browser"
+    # run 初始化：社区（subreddit）页面
+    run_schema = {
+        "url": {"required": True, "description": "社区（subreddit）页面 URL",
+                 "example": "https://www.reddit.com/r/python"},
+        "params": [],
+    }
 
     def setup_actions(self):
         """注册所有业务 Actions（create/status/close 已并入 init/cleanup 生命周期）"""

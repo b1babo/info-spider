@@ -61,6 +61,10 @@ async def run_actor(actor_name: str, body: RunRequest,
         raise errors.ActorNotFound(f"Actor not found: {actor_name}")
     if body.profile and not profiles.get(body.profile):
         raise errors.ProfileNotFound(f"Profile not found: {body.profile}")
+    # run_schema 预检：缺必填 url/init 参数 → 400（不建 CDP 连接、不占 profile 名额）
+    violation = ActorRegistry.get(actor_name)().validate_run(body.url, body.params)
+    if violation:
+        raise errors.BadRequest(violation)
 
     try:
         session = await sessions.run(actor_name, body.profile, body.url, body.params)

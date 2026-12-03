@@ -21,6 +21,11 @@ class TwitterRandomReadingActor(BaseActor):
     actor_name = "twitter_random_reading_actor"
     actor_description = "Twitter/X首页随机推荐Actor"
     mode = "browser"
+    # run 初始化：登录态下的时间线/首页（随机阅读从这里出发）
+    run_schema = {
+        "url": {"required": True, "description": "时间线/首页 URL", "example": "https://x.com/home"},
+        "params": [],
+    }
 
     def setup_actions(self):
         """注册所有业务 Actions（create/status/close 已并入 init/cleanup 生命周期）"""

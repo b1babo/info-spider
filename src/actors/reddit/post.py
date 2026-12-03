@@ -20,6 +20,12 @@ class RedditPostActor(BaseActor):
     actor_name = "reddit_post_actor"
     actor_description = "Reddit 单个帖子操作Actor"
     mode = "browser"
+    # run 初始化：单帖详情页（也可留给 action 参数传）
+    run_schema = {
+        "url": {"required": False, "description": "单帖详情页 URL（init 导航用，也可不传）",
+                 "example": "https://www.reddit.com/r/{sub}/comments/{id}/..."},
+        "params": [],
+    }
 
     def setup_actions(self):
         """注册所有单个帖子相关的业务 Actions（close 已并入 cleanup 生命周期）"""

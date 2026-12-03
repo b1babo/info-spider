@@ -22,6 +22,11 @@ class TwitterTrendingActor(BaseActor):
     actor_name = "twitter_trending_actor"
     actor_description = "Twitter/X趋势页面操作Actor"
     mode = "browser"
+    # run 初始化：趋势页（语义固定，通常是 explore/trending）
+    run_schema = {
+        "url": {"required": True, "description": "趋势页 URL", "example": "https://x.com/explore/trending"},
+        "params": [],
+    }
 
     def setup_actions(self):
         """注册所有Twitter业务 Actions（create/status/close 已并入 init/cleanup 生命周期）"""

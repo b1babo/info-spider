@@ -1,9 +1,10 @@
-// 运行能力弹层：选 mode 兼容的 profile（+ 浏览器模式的目标 URL）→ POST /api/actors/{a}/run
+// 运行能力弹层：选 mode 兼容的 profile + 按 run_schema 填初始化参数（url / init params）→ POST /api/actors/{a}/run
 import { useMemo, useState } from "react";
 import { api, ApiError } from "../api/client";
-import type { ActorInfo, ProfileInfo } from "../api/types";
+import type { ActorInfo, ProfileInfo, RunSchema } from "../api/types";
 import { useToast } from "./Toast";
 import { ModeBadge } from "./ui";
+import { ParamForm, paramDefaults, buildParams, missingRequired, FormState } from "./ParamForm";
 
 export function RunModal({ actor, profiles, onClose, onRun }: {
   actor: ActorInfo;
@@ -17,9 +18,14 @@ export function RunModal({ actor, profiles, onClose, onRun }: {
     compat.length === 1 ? compat[0].name : null,
   );
   const [url, setUrl] = useState("");
+  const [form, setForm] = useState<FormState>(() => paramDefaults(actor.run?.params ?? []));
   const [busy, setBusy] = useState(false);
 
-  const canRun = profile !== null && (!actor.mode.startsWith("browser") || url.trim() !== "");
+  // 兼容旧后端（无 run 字段）：browser 默认要求 url
+  const rs: RunSchema = actor.run ?? { url: { required: actor.mode === "browser" }, params: [] };
+  const urlRequired = rs.url != null && rs.url.required !== false;
+  const missing = missingRequired(rs.params, form);
+  const canRun = profile !== null && (!urlRequired || url.trim() !== "") && missing.length === 0;
 
   const submit = async () => {
     if (!profile) return;
@@ -28,6 +34,7 @@ export function RunModal({ actor, profiles, onClose, onRun }: {
       const sess = await api.run(actor.name, {
         profile,
         url: url.trim() || undefined,
+        params: buildParams(rs.params, form),
       });
       showToast(`已运行 ${actor.name} · 会话 ${sess.session_id}（init 完成）`);
       onRun(sess.session_id);
@@ -43,7 +50,7 @@ export function RunModal({ actor, profiles, onClose, onRun }: {
         <div className="modal-head">
           <div>
             <div className="card-title">运行 {actor.name}</div>
-            <div className="card-hint">运行 = 创建会话（选连接 + 浏览器模式给 URL）；action 参数在会话详情页执行 action 时填写</div>
+            <div className="card-hint">运行 = 创建会话（选连接 + 按 schema 填初始化参数）；action 参数在会话详情页执行时填写</div>
           </div>
           <button className="btn ghost" onClick={onClose}>取消</button>
         </div>
@@ -71,13 +78,31 @@ export function RunModal({ actor, profiles, onClose, onRun }: {
               )}
             </div>
           </div>
-          {actor.mode === "browser" && (
+          <div>
+            <div className="pick-label" style={{ marginBottom: 8 }}>目标 URL{rs.url == null || !urlRequired ? "（可选）" : ""}</div>
+            {rs.url != null ? (
+              <>
+                <input className="input mono" placeholder={rs.url.example ?? "https://…"}
+                  value={url} onChange={e => setUrl(e.target.value)}
+                  onKeyDown={e => { if (e.key === "Enter" && canRun && !busy) submit(); }} />
+                <div className="card-hint" style={{ marginTop: 6 }}>
+                  {urlRequired && url.trim() === "" && <span style={{ color: "var(--red)" }}>必填 · </span>}
+                  {rs.url.description ?? "init 会导航到该页面"}
+                </div>
+              </>
+            ) : (
+              <div className="card-hint">该 actor 不需要 URL（init 自动导航固定页面 / 纯 API 模式）</div>
+            )}
+          </div>
+          {(rs.params.length > 0 || missing.length > 0) && (
             <div>
-              <div className="pick-label" style={{ marginBottom: 8 }}>目标 URL</div>
-              <input className="input mono" placeholder="https://x.com/elonmusk"
-                value={url} onChange={e => setUrl(e.target.value)}
-                onKeyDown={e => { if (e.key === "Enter" && canRun && !busy) submit(); }} />
-              {url.trim() === "" && <div className="card-hint" style={{ marginTop: 6 }}>浏览器模式需要 URL（init 会导航到该页面）</div>}
+              <div className="pick-label" style={{ marginBottom: 8 }}>初始化参数</div>
+              <ParamForm specs={rs.params} form={form} onChange={setForm} />
+              {missing.length > 0 && (
+                <div className="card-hint" style={{ color: "var(--red)", marginTop: 6 }}>
+                  必填参数未填：{missing.map(p => p.name).join(", ")}
+                </div>
+              )}
             </div>
           )}
         </div>

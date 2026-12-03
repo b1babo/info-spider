@@ -82,6 +82,7 @@ class ActorRegistry:
                 "class": acls.__name__,
                 "description": getattr(acls, "actor_description", ""),
                 "mode": getattr(acls, "mode", "browser"),
+                "run": instance.get_run_schema(),
                 "actions": instance.list_actions(),
             })
         return out

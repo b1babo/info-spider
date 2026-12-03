@@ -14,11 +14,25 @@ export interface ActionInfo {
   params: { params: ActionParam[] };
 }
 
+/** run 初始化的 url 规格（url=null 表示该 actor 不用 URL，如固定导航/纯 API） */
+export interface RunUrlSpec {
+  required?: boolean;
+  description?: string;
+  example?: string;
+}
+
+/** actor.run：run 初始化参数 schema（params 与 action 的 params 同构） */
+export interface RunSchema {
+  url: RunUrlSpec | null;
+  params: ActionParam[];
+}
+
 export interface ActorInfo {
   name: string;
   class: string;
   description: string;
   mode: "browser" | "api";
+  run: RunSchema;
   actions: ActionInfo[];
 }
 

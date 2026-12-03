@@ -93,6 +93,15 @@ class BingSearchActor(BaseActor):
     actor_name = "bing_search_actor"
     actor_description = "Bing 搜索结果抓取（浏览器模式）"
     mode = "browser"
+    # run 初始化：query 为主输入（也可直接给搜索结果 URL）；hl/gl 为地区×语言提示
+    run_schema = {
+        "url": {"required": False, "description": "Bing 搜索结果 URL（与 query 二选一，优先 query）"},
+        "params": [
+            {"name": "query", "type": "string", "required": False, "description": "搜索关键词（与 url 二选一）"},
+            {"name": "hl", "type": "string", "required": False, "description": "界面语言（如 zh-cn）"},
+            {"name": "gl", "type": "string", "required": False, "description": "地区（如 US）"},
+        ],
+    }
 
     # Bing 搜索 URL
     SEARCH_URL = "https://www.bing.com/search"

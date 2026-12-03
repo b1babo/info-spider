@@ -29,6 +29,12 @@ class TwitterArticleActor(BaseActor):
     actor_name = "twitter_article_actor"
     actor_description = "Twitter/X 文章（Article）抓取Actor：列表+逐篇正文"
     mode = "browser"
+    # run 初始化：用户文章列表页（init 自动补 /articles 后缀；传单篇 status URL 也可）
+    run_schema = {
+        "url": {"required": True, "description": "用户文章列表页（自动补 /articles 后缀；传单篇 status URL 也可以）",
+                 "example": "https://x.com/{user}/articles"},
+        "params": [],
+    }
 
     def setup_actions(self):
         """注册业务 Actions（create 已并入 init 生命周期）"""

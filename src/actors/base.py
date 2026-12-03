@@ -31,6 +31,10 @@ class BaseActor:
     actor_description: str = ""
     # 运行模式：browser（需要连接浏览器）/ api（纯 HTTP 请求）
     mode: str = "browser"
+    # run 初始化参数 schema（None → 按 mode 推导默认；子类覆写以精确描述 url 语义与 init 参数）：
+    # {"url": {"required": bool, "description": str, "example": str} 或 None（表示本 actor 不用 url）,
+    #  "params": [{name, type, required, default, description}, ...]}（params 与 action 的 params_schema 同构）
+    run_schema: Optional[Dict[str, Any]] = None
 
     def __init__(self):
         self._actions: Dict[str, Dict[str, Any]] = {}
@@ -93,6 +97,36 @@ class BaseActor:
         return await handler(session, action_params or {})
 
     # ===== 内省（GET /actors 用） =====
+
+    def get_run_schema(self) -> Dict[str, Any]:
+        """run 初始化参数 schema：子类声明 run_schema，未声明时按 mode 推导默认。"""
+        if self.run_schema is not None:
+            return self.run_schema
+        if self.mode == "browser":
+            return {"url": {"required": True, "description": "初始化导航的目标页面"}, "params": []}
+        return {"url": None, "params": []}
+
+    def validate_run(self, url: Optional[str], params: Dict[str, Any]) -> Optional[str]:
+        """按 run_schema 预检 run 参数，返回错误信息（None = 通过）。
+
+        run 端点在建 CDP 连接前调用，缺必填直接 400，不浪费 profile 名额。
+        """
+        schema = self.get_run_schema()
+        uspec = schema.get("url")
+        if uspec is not None and uspec.get("required") and not (url or params.get("url")):
+            desc = uspec.get("description") or "目标页面 URL"
+            example = uspec.get("example")
+            msg = f"缺少必填的 url：{desc}"
+            if example:
+                msg += f"（如 {example}）"
+            return msg
+        for p in schema.get("params", []):
+            if p.get("required") and not params.get(p["name"]):
+                msg = f"缺少必填的初始化参数：{p['name']}"
+                if p.get("description"):
+                    msg += f"（{p['description']}）"
+                return msg
+        return None
 
     def list_actions(self) -> List[Dict[str, Any]]:
         """列出所有公开的业务 Actions"""

@@ -42,6 +42,12 @@ class TwitterTweetActor(BaseActor):
     actor_name = "twitter_tweet_actor"
     actor_description = "Twitter/X 单条推文操作Actor，自动判断推文或文章类型"
     mode = "browser"
+    # run 初始化：单条推文/文章的 status 页（也可留给 action 参数传）
+    run_schema = {
+        "url": {"required": False, "description": "单条推文/文章的 status 页 URL（init 导航用，也可不传）",
+                 "example": "https://x.com/{user}/status/{id}"},
+        "params": [],
+    }
 
     def setup_actions(self):
         """注册所有单条推文业务 Actions（close 已并入 cleanup 生命周期）"""

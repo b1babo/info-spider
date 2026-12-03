@@ -6,6 +6,7 @@ import { useApi, usePoll } from "../hooks/useApi";
 import { fmtDate, fmtTime, fmtUptime } from "../lib/format";
 import { Badge, ModeBadge, Empty, Loading, ErrorState, SessionId, copyText } from "../components/ui";
 import { RunsTable } from "../components/RunsTable";
+import { ParamForm, paramDefaults, buildParams, missingRequired, FormState } from "../components/ParamForm";
 import { useToast } from "../components/Toast";
 import { IconBack, IconPlay, IconRefresh } from "../components/icons";
 
@@ -21,7 +22,7 @@ export function SessionDetail() {
 
   // invoke 表单状态
   const [actionName, setActionName] = useState("");
-  const [form, setForm] = useState<Record<string, string | boolean | undefined>>({});
+  const [form, setForm] = useState<FormState>({});
   const [invoking, setInvoking] = useState(false);
   const [result, setResult] = useState<string | null>(null);
 
@@ -31,35 +32,12 @@ export function SessionDetail() {
   );
 
   const action = actorInfo?.actions.find(a => a.name === actionName) ?? null;
-
-  // 表单值 → 请求 params：数字转 Number，空/未设置不传
-  const buildParams = (): Record<string, unknown> => {
-    const o: Record<string, unknown> = {};
-    for (const p of action?.params?.params ?? []) {
-      const v = form[p.name];
-      if (v === undefined || v === "") continue;
-      if (p.type === "integer" || p.type === "number") {
-        const n = Number(v);
-        if (!Number.isNaN(n)) o[p.name] = n;
-      } else {
-        o[p.name] = v;
-      }
-    }
-    return o;
-  };
-
-  const missingRequired = (action?.params?.params ?? [])
-    .filter(p => p.required && (form[p.name] === undefined || form[p.name] === ""));
+  const specs = action?.params?.params ?? [];
+  const missing = missingRequired(specs, form);
 
   const resetForm = (name?: string) => {
     const a = actorInfo?.actions.find(x => x.name === (name ?? actionName));
-    const o: Record<string, string | boolean | undefined> = {};
-    for (const p of a?.params?.params ?? []) {
-      if (p.default !== undefined) {
-        o[p.name] = typeof p.default === "boolean" ? p.default : String(p.default);
-      }
-    }
-    setForm(o);
+    setForm(paramDefaults(a?.params?.params ?? []));
   };
 
   const pickAction = (name: string) => {
@@ -77,7 +55,7 @@ export function SessionDetail() {
     if (!sid || !actionName) return;
     setInvoking(true);
     try {
-      const res = await api.invoke(sid, actionName, buildParams());
+      const res = await api.invoke(sid, actionName, buildParams(specs, form));
       setResult(JSON.stringify(res, null, 2));
       if (res?.status === "error") showToast("action 执行了但抓取失败（业务错误，详见结果）");
       else showToast(`${actionName} 执行成功`);
@@ -100,7 +78,7 @@ export function SessionDetail() {
   };
 
   const buildCurl = () => {
-    const body = JSON.stringify({ params: buildParams() });
+    const body = JSON.stringify({ params: buildParams(specs, form) });
     return `curl -X POST http://127.0.0.1:7666/api/sessions/${sid}/actions/${actionName || "{action}"} \\\n  -H "Content-Type: application/json" \\\n  -d '${body}'`;
   };
 
@@ -204,43 +182,17 @@ export function SessionDetail() {
                             <option key={a.name} value={a.name}>{a.name} — {a.description}</option>
                           ))}
                         </select>
-                        <button className="btn primary" disabled={!actionName || invoking || missingRequired.length > 0} onClick={invoke}>
+                        <button className="btn primary" disabled={!actionName || invoking || missing.length > 0} onClick={invoke}>
                           <IconPlay size={13} />{invoking ? "执行中…" : "执行"}
                         </button>
-                        {missingRequired.length > 0 && (
+                        {missing.length > 0 && (
                           <span style={{ fontSize: 12, color: "var(--red)" }}>
-                            必填参数未填：{missingRequired.map(p => p.name).join(", ")}
+                            必填参数未填：{missing.map(p => p.name).join(", ")}
                           </span>
                         )}
                       </div>
-                      {action && (action.params?.params?.length ?? 0) > 0 && (
-                        <div className="param-form">
-                          {action.params.params.map(p => (
-                            <div className="pf-row" key={p.name} title={p.description}>
-                              <label className="pf-name mono">
-                                {p.name}{p.required && <span className="pf-req"> *</span>}
-                              </label>
-                              {p.type === "boolean" ? (
-                                <select className="select" style={{ flex: 1, minWidth: 0 }}
-                                  value={form[p.name] === undefined ? "" : String(form[p.name])}
-                                  onChange={e => setForm(f => ({ ...f, [p.name]: e.target.value === "" ? undefined : e.target.value === "true" }))}>
-                                  <option value="">（默认，不传）</option>
-                                  <option value="true">true</option>
-                                  <option value="false">false</option>
-                                </select>
-                              ) : (
-                                <input className="input mono" style={{ flex: 1, minWidth: 0 }}
-                                  type={p.type === "integer" || p.type === "number" ? "number" : "text"}
-                                  value={typeof form[p.name] === "boolean" ? "" : (form[p.name] as string | undefined) ?? ""}
-                                  placeholder={p.default !== undefined ? `默认 ${JSON.stringify(p.default)}` : p.description || p.type}
-                                  onChange={e => setForm(f => ({ ...f, [p.name]: e.target.value === "" ? undefined : e.target.value }))} />
-                              )}
-                              <span className="pf-type">
-                                {p.type}{p.default !== undefined ? ` = ${JSON.stringify(p.default)}` : ""} · {p.required ? "必填" : "可选"}
-                              </span>
-                            </div>
-                          ))}
-                        </div>
+                      {action && specs.length > 0 && (
+                        <ParamForm specs={specs} form={form} onChange={setForm} />
                       )}
                       {action && (action.params?.params?.length ?? 0) === 0 && (
                         <div className="card-hint" style={{ marginTop: 8 }}>该 action 无参数</div>

@@ -25,6 +25,8 @@ class GoogleTrendsActor(BaseActor):
     actor_name = "google_trends_actor"
     actor_description = "Google Trends趋势分析Actor"
     mode = "browser"
+    # run 初始化：固定导航 trends.google.com/explore，url 被忽略
+    run_schema = {"url": None, "params": []}
 
     def setup_actions(self):
         """注册所有业务 Actions（create/status/close 已并入 init/cleanup 生命周期）"""

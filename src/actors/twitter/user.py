@@ -20,6 +20,12 @@ class TwitterUserActor(BaseActor):
     actor_name = "twitter_user_actor"
     actor_description = "Twitter/X用户页面操作Actor（主页/帖子/文章抓取）"
     mode = "browser"
+    # run 初始化：用户主页 URL（init 会清理多余路径，只保留 /{user}）
+    run_schema = {
+        "url": {"required": True, "description": "用户主页 URL（多余路径会被自动清理）",
+                 "example": "https://x.com/elonmusk"},
+        "params": [],
+    }
 
     def setup_actions(self):
         """注册所有Twitter业务 Actions（create/status/close 已并入 init/cleanup 生命周期）"""
