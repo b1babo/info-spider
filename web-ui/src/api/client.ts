@@ -1,7 +1,7 @@
 // 轻量 fetch 客户端：统一 /api 前缀、错误语义（非 2xx 的 detail 抛 ApiError）
 import type {
-  ActionRun, ActorInfo, CreateProfileRequest, Paged, ProfileInfo, ResourceDetail, ResourceSummary,
-  RunRequest, SessionHistoryItem, SessionInfo, Stats, DailySeries,
+  ActionRun, ActorInfo, CreateProfileRequest, Paged, ProfileDetail, ProfileInfo, ResourceDetail,
+  ResourceSummary, RunRequest, SessionHistoryItem, SessionInfo, Stats, DailySeries, UpdateProfileRequest,
 } from "./types";
 
 export class ApiError extends Error {
@@ -63,8 +63,11 @@ export const api = {
 
   // ---- profiles ----
   profiles: () => request<{ profiles: ProfileInfo[] }>("/api/profiles"),
+  profile: (name: string) => request<ProfileDetail>(`/api/profiles/${name}`),
   createProfile: (body: CreateProfileRequest) =>
-    request<ProfileInfo>("/api/profiles", { method: "POST", body: JSON.stringify(body) }),
+    request<ProfileDetail>("/api/profiles", { method: "POST", body: JSON.stringify(body) }),
+  updateProfile: (name: string, body: UpdateProfileRequest) =>
+    request<ProfileDetail>(`/api/profiles/${name}`, { method: "PUT", body: JSON.stringify(body) }),
   checkProfile: (name: string) =>
     request<Record<string, unknown>>(`/api/profiles/${name}/check`, { method: "POST" }),
 

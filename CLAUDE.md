@@ -84,6 +84,7 @@ GET  /api/actors          GET /api/actors/{name}           POST /api/actors/{nam
 GET  /api/sessions        GET /api/sessions/{sid}          POST /api/sessions/{sid}/actions/{action}
 POST  /api/sessions/{sid}/close          DELETE /api/sessions/{sid}       # force 丢弃
 GET  /api/profiles        GET /api/profiles/{name}         POST /api/profiles/{name}/check
+POST /api/profiles        PUT /api/profiles/{name}         # 新增/编辑：文本化写回 config.yaml 并热加载
 GET  /api/resources       GET /api/resources/{pk}          GET /api/stats        GET /api/stats/daily?days=30
 GET  /api/actions-log
 ```
@@ -92,7 +93,7 @@ GET  /api/actions-log
 
 ## Web UI
 
-`web-ui/` — 正式控制台（React 18 + TypeScript + Vite + react-router，无 UI 库，样式为原生 CSS）。`npm run build` 产出 `web-ui/dist/`；**dist 存在时 FastAPI 自动把它挂为站点根**（`/` 即控制台，前端路由 404 回落 index.html，SPA fallback 见 `src/server/app.py`），API 端点地图挪到 `GET /api`。开发时 `npm run dev`（Vite 5173 端口，`/api` 与 `/health` 代理到 7666）。页面：总览（KPI + 30 天入库趋势 + 平台分布 + 最近执行）、资源库（筛选/搜索/排序/分页）、资源详情（指标 + analytics_history 增长 + 评论 + raw JSON）、能力（action 清单 + 运行弹层）、会话（列表 + 详情内执行 action）、连接（profile 健康探测）。`designs/` 下为早期 HTML 原型，仅作视觉参考。
+`web-ui/` — 正式控制台（React 18 + TypeScript + Vite + react-router，无 UI 库，样式为原生 CSS）。`npm run build` 产出 `web-ui/dist/`；**dist 存在时 FastAPI 自动把它挂为站点根**（`/` 即控制台，前端路由 404 回落 index.html，SPA fallback 见 `src/server/app.py`），API 端点地图挪到 `GET /api`。开发时 `npm run dev`（Vite 5173 端口，`/api` 与 `/health` 代理到 7666）。页面：总览（KPI + 30 天入库趋势 + 平台分布 + 最近执行）、资源库（筛选/搜索/排序/分页）、资源详情（指标 + analytics_history 增长 + 评论 + raw JSON）、能力（action 清单 + 运行弹层）、会话（列表 + 详情内执行 action）、连接（profile 清单 + 新增/编辑弹层 + 健康探测）。`designs/` 下为早期 HTML 原型，仅作视觉参考。
 
 ## 开发命令
 

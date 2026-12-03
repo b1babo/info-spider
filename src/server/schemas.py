@@ -23,6 +23,17 @@ class CreateProfileRequest(BaseModel):
     max_sessions: Optional[int] = None
 
 
+class UpdateProfileRequest(BaseModel):
+    """PUT /profiles/{name} —— 更新连接配置（名称在路径上，不可改）"""
+    mode: Literal["browser", "api"]
+    browser_host: Optional[str] = None
+    port: Optional[int] = None
+    browser_type: str = "msedge"
+    proxy: Optional[str] = None
+    params: Dict[str, Any] = Field(default_factory=dict)
+    max_sessions: Optional[int] = None
+
+
 class ActionRequest(BaseModel):
     params: Dict[str, Any] = Field(default_factory=dict)
 

@@ -85,6 +85,13 @@ export interface ProfileInfo {
   browser_type?: string;
 }
 
+/** GET/PUT /api/profiles/{name}：列表信息 + 原始配置字段（编辑表单预填用）。
+ *  注意 max_sessions 此处是未解析的配置值（null=未设置），与列表里的默认解析值不同 */
+export interface ProfileDetail extends ProfileInfo {
+  proxy?: string | null;
+  params?: Record<string, unknown>;
+}
+
 export interface Analytics {
   views: number;
   likes: number;
@@ -204,3 +211,6 @@ export interface CreateProfileRequest {
   params?: Record<string, unknown>;
   max_sessions?: number;
 }
+
+/** PUT /profiles/{name} —— 更新连接配置（名称在路径上，不可改） */
+export type UpdateProfileRequest = Omit<CreateProfileRequest, "name">;

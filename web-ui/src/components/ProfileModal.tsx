@@ -1,32 +1,41 @@
-// 新增 profile 弹层：表单 → POST /api/profiles（写回 config.yaml 并热加载）；
-// 浏览器模式实时生成远程浏览器启动命令（在 browser_host 机器上执行）
+// profile 弹层：新增/编辑二合一 —— POST /api/profiles 或 PUT /api/profiles/{name}
+// （写回 config.yaml 并热加载）；浏览器模式实时生成远程浏览器启动命令
 import { useMemo, useState } from "react";
 import { api, ApiError } from "../api/client";
-import type { ProfileInfo } from "../api/types";
+import type { ProfileDetail, ProfileInfo } from "../api/types";
 import { useToast } from "./Toast";
 import { copyText, browserCommand } from "./ui";
 
-export function NewProfileModal({ profiles, onClose, onCreated }: {
+export function ProfileModal({ profiles, editing, onClose, onSaved }: {
   profiles: ProfileInfo[];
+  /** 编辑目标（null = 新增模式） */
+  editing?: ProfileDetail | null;
   onClose: () => void;
-  onCreated: (name: string) => void;
+  onSaved: (name: string, created: boolean) => void;
 }) {
   const { showToast } = useToast();
-  const [name, setName] = useState("");
-  const [mode, setMode] = useState<"browser" | "api">("browser");
-  // host 预填现有 browser profile 的主机（同一台远程机器的惯例）
+  const isEdit = !!editing;
+  const [name, setName] = useState(editing?.name ?? "");
+  const [mode, setMode] = useState<"browser" | "api">(
+    (editing?.mode as "browser" | "api") ?? "browser");
+  // host 预填：编辑用原值；新增用现有 browser profile 的主机（同一台远程机器的惯例）
   const existingHost = profiles.find(p => p.mode === "browser")?.target.match(/@ (.+):\d+/)?.[1] ?? "";
-  const [host, setHost] = useState(existingHost);
+  const [host, setHost] = useState(editing?.browser_host ?? existingHost);
   const [port, setPort] = useState(() => {
+    if (editing?.port) return String(editing.port);
     // 只取 browser profile 的 CDP 端口（target 形如 "msedge @ host:9222 (CDP)"）
     const used = profiles.filter(p => p.mode === "browser")
       .map(p => Number(p.target.match(/:(\d+) \(CDP\)/)?.[1] ?? 0));
     return String(Math.max(9222, ...used) + 1);
   });
-  const [browserType, setBrowserType] = useState("msedge");
-  const [maxSessions, setMaxSessions] = useState("");
-  const [proxy, setProxy] = useState("");
-  const [paramsText, setParamsText] = useState("");
+  const [browserType, setBrowserType] = useState(editing?.browser_type ?? "msedge");
+  // 编辑预填原始配置值（detail 的 max_sessions 为未解析值，null=未设置）；新增留空走默认
+  const [maxSessions, setMaxSessions] = useState(
+    editing?.max_sessions != null ? String(editing.max_sessions) : "");
+  const [proxy, setProxy] = useState(editing?.proxy ?? "");
+  const [paramsText, setParamsText] = useState(
+    editing?.params && Object.keys(editing.params).length > 0
+      ? JSON.stringify(editing.params, null, 2) : "");
   const [busy, setBusy] = useState(false);
 
   const validName = /^[a-zA-Z0-9_-]+$/.test(name);
@@ -43,26 +52,33 @@ export function NewProfileModal({ profiles, onClose, onCreated }: {
   }, [paramsText]);
 
   const browserFieldsOk = mode === "api" || (host.trim() !== "" && validPort);
-  const canCreate = validName && browserFieldsOk && paramsParsed.ok && !busy;
+  const canSave = (isEdit || validName) && browserFieldsOk && paramsParsed.ok && !busy;
 
-  // 远程浏览器启动命令（在 browser_host 机器上执行）
+  // 远程浏览器启动命令（在 browser_host 机器上执行；编辑时随端口实时变化）
   const command = mode === "browser" ? browserCommand(browserType, port, name) : "";
 
-  const create = async () => {
-    if (!canCreate) return;
+  const save = async () => {
+    if (!canSave) return;
     setBusy(true);
+    const body = {
+      mode,
+      browser_host: mode === "browser" ? host.trim() : undefined,
+      port: mode === "browser" ? portNum : undefined,
+      browser_type: mode === "browser" ? browserType : undefined,
+      max_sessions: maxSessions.trim() ? Number(maxSessions) : undefined,
+      proxy: mode === "api" && proxy.trim() ? proxy.trim() : undefined,
+      params: mode === "api" ? paramsParsed.value : undefined,
+    };
     try {
-      await api.createProfile({
-        name: name.trim(), mode,
-        browser_host: mode === "browser" ? host.trim() : undefined,
-        port: mode === "browser" ? portNum : undefined,
-        browser_type: mode === "browser" ? browserType : undefined,
-        max_sessions: maxSessions.trim() ? Number(maxSessions) : undefined,
-        proxy: mode === "api" && proxy.trim() ? proxy.trim() : undefined,
-        params: mode === "api" ? paramsParsed.value : undefined,
-      });
-      showToast(`已新增 profile ${name.trim()}（写入 config.yaml 并热加载）`);
-      onCreated(name.trim());
+      if (isEdit) {
+        await api.updateProfile(editing!.name, body);
+        showToast(`已更新 profile ${editing!.name}（写回 config.yaml 并热加载）`);
+        onSaved(editing!.name, false);
+      } else {
+        await api.createProfile({ name: name.trim(), ...body });
+        showToast(`已新增 profile ${name.trim()}（写入 config.yaml 并热加载）`);
+        onSaved(name.trim(), true);
+      }
     } catch (e) {
       showToast(e instanceof ApiError ? e.message : String(e));
       setBusy(false);
@@ -74,18 +90,33 @@ export function NewProfileModal({ profiles, onClose, onCreated }: {
       <div className="modal-card" onClick={e => e.stopPropagation()}>
         <div className="modal-head">
           <div>
-            <div className="card-title">新增 profile</div>
-            <div className="card-hint">写入 config.yaml 并热加载（无需重启）· 浏览器模式给出启动命令</div>
+            <div className="card-title">{isEdit ? "编辑 profile" : "新增 profile"}</div>
+            <div className="card-hint">
+              {isEdit
+                ? "写回 config.yaml 并热加载 · 进行中的会话仍用旧连接，关闭后按新配置重连"
+                : "写入 config.yaml 并热加载（无需重启）· 浏览器模式给出启动命令"}
+            </div>
           </div>
           <button className="btn ghost" onClick={onClose}>取消</button>
         </div>
         <div className="modal-body">
           <div>
             <div className="pick-label" style={{ marginBottom: 8 }}>名称</div>
-            <input className="input mono" placeholder="如 twitter_2"
-              value={name} onChange={e => setName(e.target.value)} />
-            {!validName && name !== "" && (
-              <div className="card-hint" style={{ color: "var(--red)", marginTop: 6 }}>只允许字母、数字、下划线、连字符</div>
+            {isEdit ? (
+              <>
+                <div className="input mono" style={{ display: "flex", alignItems: "center" }}>
+                  <span className="mono">{editing!.name}</span>
+                </div>
+                <div className="card-hint" style={{ marginTop: 6 }}>名称不可改（会话按名称引用连接）</div>
+              </>
+            ) : (
+              <>
+                <input className="input mono" placeholder="如 twitter_2"
+                  value={name} onChange={e => setName(e.target.value)} />
+                {!validName && name !== "" && (
+                  <div className="card-hint" style={{ color: "var(--red)", marginTop: 6 }}>只允许字母、数字、下划线、连字符</div>
+                )}
+              </>
             )}
           </div>
           <div>
@@ -161,9 +192,13 @@ export function NewProfileModal({ profiles, onClose, onCreated }: {
           )}
         </div>
         <div className="modal-foot">
-          <span className="card-hint">配置即存即生效（热加载），服务器重启后从 config.yaml 读回</span>
-          <button className="btn primary" disabled={!canCreate} onClick={create}>
-            {busy ? "创建中…" : "创建 profile"}
+          <span className="card-hint">
+            {isEdit
+              ? "改动替换 config.yaml 同名条目（其余条目与注释不动；条目内手写注释会被覆盖）"
+              : "配置即存即生效（热加载），服务器重启后从 config.yaml 读回"}
+          </span>
+          <button className="btn primary" disabled={!canSave} onClick={save}>
+            {busy ? (isEdit ? "保存中…" : "创建中…") : (isEdit ? "保存修改" : "创建 profile")}
           </button>
         </div>
       </div>

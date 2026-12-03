@@ -70,6 +70,18 @@ class ProfileManager:
         self._busy[profile.name] = []
         self._health[profile.name] = {"status": "unchecked", "checked_at": None}
 
+    def update(self, profile: Profile):
+        """运行时更新 profile（持久化由调用方负责写 config.yaml）。
+
+        占用列表保留（进行中的会话继续持有旧连接，不受配置变化影响）；
+        连接信息可能已变 → 健康状态重置为未检测，等下一次探测。
+        """
+        if profile.name not in self._profiles:
+            raise KeyError(f"Profile not found: {profile.name}")
+        self._profiles[profile.name] = profile
+        self._busy.setdefault(profile.name, [])
+        self._health[profile.name] = {"status": "unchecked", "checked_at": None}
+
     def require(self, name: str) -> Profile:
         p = self.get(name)
         if not p:

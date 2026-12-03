@@ -90,6 +90,9 @@ export const IconPlug = (p: IconProps) => (
 export const IconRefresh = (p: IconProps) => (
   <I {...p}><path d="M20 12a8 8 0 1 1-2.3-5.6" /><path d="M20 3v5h-5" /></I>
 );
+export const IconEdit = (p: IconProps) => (
+  <I {...p}><path d="M17 3a2.8 2.8 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3Z" /></I>
+);
 export const IconPlay = (p: IconProps) => (
   <I {...p}><path d="M7 4.5v15l12-7.5Z" /></I>
 );
