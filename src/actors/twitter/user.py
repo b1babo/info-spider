@@ -18,13 +18,16 @@ class TwitterUserActor(BaseActor):
     """Twitter/X用户页面Actor"""
 
     actor_name = "twitter_user_actor"
-    actor_description = "Twitter/X用户页面操作Actor（主页/帖子/文章抓取）"
+    actor_description = (
+        "Twitter/X 用户主页操作Actor（主页/帖子/文章抓取）· 固定入口 "
+        "https://x.com/<username>"
+    )
     mode = "browser"
-    # run 初始化：用户主页 URL（init 会清理多余路径，只保留 /{user}）
+    # run 初始化：username 必填（入口 URL 由 actor 固定构建，不是输入项）
     run_schema = {
-        "url": {"required": True, "description": "用户主页 URL（多余路径会被自动清理）",
-                 "example": "https://x.com/elonmusk"},
-        "params": [],
+        "params": [
+            {"name": "username", "type": "string", "required": True, "description": "用户名（不含 @，如 elonmusk）"},
+        ],
     }
 
     def setup_actions(self):
@@ -149,6 +152,7 @@ class TwitterUserActor(BaseActor):
         },)
 
         # 初始化内部状态
+        self.username = ""  # run 时由 init 从参数写入
         self.resources: List[Resource] = []
         self._response_handler_registered = False
         self._article_intercept_registered = False  # 文章拦截器注册状态
@@ -161,19 +165,15 @@ class TwitterUserActor(BaseActor):
     # ===== 生命周期 =====
 
     async def init(self, session, params: Dict[str, Any]) -> Dict[str, Any]:
-        """会话初始化：导航到用户主页（url 随 run 传入）"""
-        url = params.get('url') or session.url
-        if not url:
+        """会话初始化：由 username 构建固定入口的主页 URL 并导航"""
+        username = (params.get("username") or "").strip().lstrip("@")
+        if not username:
             return {
                 "status": "error",
-                "message": "Missing required parameter: url (not found in run params)"
+                "message": "username is required"
             }
-
-        # 清理 URL，移除已有的路径
-        import re
-        clean_url = re.sub(r'(x\.com/[^/?]+).*', r'\1', url)
-        if not clean_url.startswith('http'):
-            clean_url = url
+        self.username = username
+        clean_url = f"https://x.com/{username}"
 
         logger.info(f"[init] 导航到用户主页: {clean_url}")
         # 必须在导航前注册响应拦截：X 首屏时间线（UserOriginalsTimeline）在 goto
@@ -187,6 +187,7 @@ class TwitterUserActor(BaseActor):
             "status": "success",
             "message": "Twitter user actor initialized",
             "actor": self.actor_name,
+            "username": username,
             "url": session.page.url,
             "title": await session.page.title()
         }
@@ -207,29 +208,13 @@ class TwitterUserActor(BaseActor):
 
     async def action_fetch_tweets(self, session, action_params: Dict[str, Any]) -> Dict[str, Any]:
         """导航到用户帖子列表页面（/with_replies）"""
-        url = action_params.get('url') or session.url
-        if not url:
-            # 从当前页面 URL 提取用户名
-            current_url = session.page.url
-            if not current_url:
-                return {
-                    "status": "error",
-                    "message": "无法确定用户页面，请提供 url 参数"
-                }
-            import re
-            username_match = re.search(r'x\.com/([^/?]+)', current_url)
-            if not username_match:
-                return {
-                    "status": "error",
-                    "message": "无法从当前页面提取用户名"
-                }
-            username = username_match.group(1)
-            url = f"https://x.com/{username}"
-
-        # 清理 URL，移除已有的路径
-        import re
-        clean_url = re.sub(r'(x\.com/[^/?]+).*', r'\1', url)
-        tweets_url = f"{clean_url}/with_replies"
+        username = (self.username or "").strip()
+        if not username:
+            return {
+                "status": "error",
+                "message": "username is required（run 时传入）"
+            }
+        tweets_url = f"https://x.com/{username}/with_replies"
 
         # 启用推文响应拦截
         if not self._response_handler_registered:
@@ -429,30 +414,13 @@ class TwitterUserActor(BaseActor):
 
     async def action_fetch_articles(self, session, action_params: Dict[str, Any]) -> Dict[str, Any]:
         """导航到用户文章列表页面（/articles）"""
-        # 获取用户名从当前URL或参数
-        url = action_params.get('url') or session.url
-        if not url:
-            # 从当前页面 URL 提取用户名
-            current_url = session.page.url
-            if not current_url:
-                return {
-                    "status": "error",
-                    "message": "无法确定用户页面，请先使用 create action 或提供 url 参数"
-                }
-            import re
-            username_match = re.search(r'x\.com/([^/?]+)', current_url)
-            if not username_match:
-                return {
-                    "status": "error",
-                    "message": "无法从当前页面提取用户名"
-                }
-            username = username_match.group(1)
-            url = f"https://x.com/{username}"
-
-        # 清理 URL，移除已有的路径
-        import re
-        clean_url = re.sub(r'(x\.com/[^/?]+).*', r'\1', url)
-        articles_url = f"{clean_url}/articles"
+        username = (self.username or "").strip()
+        if not username:
+            return {
+                "status": "error",
+                "message": "username is required（run 时传入）"
+            }
+        articles_url = f"https://x.com/{username}/articles"
 
         # **关键修复**：在导航到文章页面之前就注册文章拦截器
         self._enable_article_intercept(session)

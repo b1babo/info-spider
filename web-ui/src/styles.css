@@ -41,6 +41,7 @@
   --p-gs: oklch(56% 0.12 200);
   --p-gsearch: oklch(58% 0.12 160);
   --p-bing: oklch(58% 0.11 178);
+  --p-web: oklch(52% 0.02 260);
 
   --radius: 10px;
   --radius-s: 7px;

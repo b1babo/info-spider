@@ -18,7 +18,6 @@ from urllib.parse import urlencode, urlparse, parse_qs
 
 from src.actors.base import BaseActor
 from src.models import Resource, Author, Analytics, keyword_id
-from src.page_extract import extract_and_save
 
 logger = logging.getLogger(__name__)
 
@@ -117,17 +116,18 @@ class GoogleSearchActor(BaseActor):
     """Google 搜索 Actor - 搜索结果抓取"""
 
     actor_name = "google_search_actor"
-    actor_description = "Google 搜索结果抓取（浏览器模式）"
+    actor_description = (
+        "Google 搜索结果抓取（浏览器模式）· 固定入口 "
+        "https://www.google.com/search?q=<query>"
+    )
     mode = "browser"
-    # run 初始化：query 为主输入（也可直接给搜索结果 URL），二选一必填；hl/gl 为地区×语言提示
+    # run 初始化：query 必填（入口 URL 由 actor 固定构建，不是输入项）；hl/gl 为地区×语言提示
     run_schema = {
-        "url": {"required": False, "description": "Google 搜索结果 URL（与 query 二选一，优先 query）"},
         "params": [
-            {"name": "query", "type": "string", "required": False, "description": "搜索关键词（与 url 二选一）"},
+            {"name": "query", "type": "string", "required": True, "description": "搜索关键词"},
             {"name": "hl", "type": "string", "required": False, "description": "界面语言（如 zh-cn）"},
             {"name": "gl", "type": "string", "required": False, "description": "地区（如 US）"},
         ],
-        "requires_any": ["query", "url"],
     }
 
     # Google 搜索 URL
@@ -135,46 +135,6 @@ class GoogleSearchActor(BaseActor):
 
     def setup_actions(self):
         """注册所有业务 Actions（create/status/close 已并入 init/cleanup 生命周期）"""
-
-        self.register_action(
-            "extract_page",
-            lambda session, action_params: extract_and_save(
-                session, "Google Search",
-                max_sections=action_params.get("max_sections", 20),
-            ),
-            description="抽取当前已导航页面的 title/meta/H2 章节（任意 URL，通用选择器）",
-            params_schema={
-                "params": [
-                    {"name": "max_sections", "type": "integer", "required": False, "default": 20}
-                ]
-            }
-        ,
-    result_schema={
-                "status": {
-                        "type": "string",
-                        "description": "success | error"
-                },
-                "url": {
-                        "type": "string",
-                        "description": "抽取的页面 URL"
-                },
-                "title": {
-                        "type": "string",
-                        "description": "页面标题"
-                },
-                "meta_description": {
-                        "type": "string",
-                        "description": "meta description"
-                },
-                "section_count": {
-                        "type": "integer",
-                        "description": "章节数（章节已入库为 page_section，挂在 page 的 output_ids 下）"
-                },
-                "storage_stats": {
-                        "type": "object",
-                        "description": "落库统计 {total, added, updated, skipped}"
-                }
-        },)
 
         self.register_action(
             "scroll_and_extract",
@@ -235,32 +195,19 @@ class GoogleSearchActor(BaseActor):
     # ===== 生命周期 =====
 
     async def init(self, session, params: Dict[str, Any]) -> Dict[str, Any]:
-        """会话初始化：导航到搜索页面（query 或任意 url；hl/gl 为地区×语言提示）"""
-        query = params.get("query", "")
-        url = params.get("url", "")
+        """会话初始化：由 query 构建固定入口的搜索 URL 并导航（hl/gl 为地区×语言提示）"""
+        query = (params.get("query") or "").strip()
+        if not query:
+            return {"status": "error", "message": "query is required"}
 
-        # 如果提供了 query，构建 Google 搜索 URL
-        if query:
-            self.current_query = query
-            query_params: Dict[str, Any] = {"q": query}
-            # 地区×语言提示（缺省不拼，保持原行为）
-            if params.get("hl"):
-                query_params["hl"] = params["hl"]
-            if params.get("gl"):
-                query_params["gl"] = params["gl"]
-            url = f"{self.SEARCH_URL}?{urlencode(query_params)}"
-        elif url:
-            # 如果提供了 url，从中提取查询参数
-            self.current_url = url
-            try:
-                parsed = urlparse(url)
-                qs = parse_qs(parsed.query)
-                self.current_query = qs.get("q", [""])[0]
-            except:
-                self.current_query = ""
-        else:
-            return {"status": "error", "message": "query or url is required"}
-
+        self.current_query = query
+        query_params: Dict[str, Any] = {"q": query}
+        # 地区×语言提示（缺省不拼，保持原行为）
+        if params.get("hl"):
+            query_params["hl"] = params["hl"]
+        if params.get("gl"):
+            query_params["gl"] = params["gl"]
+        url = f"{self.SEARCH_URL}?{urlencode(query_params)}"
         self.current_url = url
 
         logger.info(f"[init] 导航到: {url}")

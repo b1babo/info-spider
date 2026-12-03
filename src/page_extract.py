@@ -1,6 +1,6 @@
 """任意页面正文抽取（通用，与站点无关）.
 
-供搜索类 actor 注册 ``extract_page`` action 使用：session init 已导航到任意 URL 后，
+供 ``web_page_actor`` 使用：run 导航到任意 URL 后调用 ``extract_and_save``，
 抽取 title、meta description、H2 章节（标题 + 其后正文要点），保存为 Resource 记录：
 
 - ``page``：页面本身（description=页面标题，resource_content=meta description）
@@ -120,7 +120,7 @@ def page_resources(result: Dict[str, Any], platform: str) -> Tuple[Resource, Lis
 
 
 async def extract_and_save(session, platform: str, max_sections: int = 20) -> Dict[str, Any]:
-    """抽取当前页面并保存（run → extract_page，即存即落库）."""
+    """抽取当前页面并保存（web_page_actor 的 extract action，即存即落库）."""
     result = await extract_page_content(session, max_sections)
     page_res, section_res = page_resources(result, platform)
 

@@ -20,14 +20,18 @@ class TwitterTrendingActor(BaseActor):
     """Twitter/X趋势页面Actor"""
 
     actor_name = "twitter_trending_actor"
-    actor_description = "Twitter/X趋势页面操作Actor"
+    actor_description = (
+        "Twitter/X 热门话题（Trending）抓取Actor · 固定入口 "
+        "https://x.com/explore/trending"
+    )
     mode = "browser"
-    # run 初始化：趋势页（语义固定，缺省 explore/trending，可不传）
+    # run 初始化：无参数（入口 URL 固定，不对外暴露）
     run_schema = {
-        "url": {"required": False, "default": "https://x.com/explore/trending",
-                "description": "趋势页 URL（缺省 x.com/explore/trending）"},
         "params": [],
     }
+
+    # 固定趋势页入口
+    TRENDING_URL = "https://x.com/explore/trending"
 
     def setup_actions(self):
         """注册所有Twitter业务 Actions（create/status/close 已并入 init/cleanup 生命周期）"""
@@ -92,8 +96,8 @@ class TwitterTrendingActor(BaseActor):
     # ===== 生命周期 =====
 
     async def init(self, session, params: Dict[str, Any]) -> Dict[str, Any]:
-        """会话初始化：导航到趋势页面（url 缺省 x.com/explore/trending）"""
-        url = params.get('url') or session.url or "https://x.com/explore/trending"
+        """会话初始化：导航到固定入口的趋势页"""
+        url = self.TRENDING_URL
 
         # 先启用响应拦截（在导航之前）
         self._response_handler_registered = False

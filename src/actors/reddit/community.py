@@ -20,13 +20,16 @@ class RedditCommunityActor(BaseActor):
     """Reddit社区帖子Actor"""
 
     actor_name = "reddit_community_actor"
-    actor_description = "Reddit社区帖子操作Actor"
+    actor_description = (
+        "Reddit 社区（subreddit）帖子抓取Actor · 固定入口 "
+        "https://www.reddit.com/r/<subreddit>/"
+    )
     mode = "browser"
-    # run 初始化：社区（subreddit）页面
+    # run 初始化：subreddit 必填（入口 URL 由 actor 固定构建，不是输入项）
     run_schema = {
-        "url": {"required": True, "description": "社区（subreddit）页面 URL",
-                 "example": "https://www.reddit.com/r/python"},
-        "params": [],
+        "params": [
+            {"name": "subreddit", "type": "string", "required": True, "description": "社区名（不含 r/ 前缀，如 python）"},
+        ],
     }
 
     def setup_actions(self):
@@ -65,6 +68,7 @@ class RedditCommunityActor(BaseActor):
         },)
 
         # 状态变量
+        self.subreddit = ""  # run 时由 init 从参数写入
         self.resources: List[Resource] = []
         self._seen_comment_ids: set = set()  # 单棵帖子树的评论去重（懒加载重复节点）
         self.processed_ids = set()
@@ -72,13 +76,15 @@ class RedditCommunityActor(BaseActor):
     # ===== 生命周期 =====
 
     async def init(self, session, params: Dict[str, Any]) -> Dict[str, Any]:
-        """会话初始化：导航到社区页（url 随 run 传入）"""
-        url = params.get('url') or session.url
-        if not url:
+        """会话初始化：由 subreddit 构建固定入口的社区页 URL 并导航"""
+        subreddit = (params.get("subreddit") or "").strip().removeprefix("r/").removeprefix("/r/")
+        if not subreddit:
             return {
                 "status": "error",
-                "message": "Missing required parameter: url (not found in run params)"
+                "message": "subreddit is required"
             }
+        self.subreddit = subreddit
+        url = f"https://www.reddit.com/r/{subreddit}/"
 
         logger.info(f"Navigating to: {url}")
         await session.page.goto(url, timeout=60000)

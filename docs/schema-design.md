@@ -142,8 +142,8 @@ view_count  like_count  reply_count  share_count  bookmark_count  referenced_cou
 |---|---|---|---|---|
 | suggest.get_suggestions / expand_keywords | ✅ keyword（种子词） | keyword ×N | language 等 | — |
 | suggest.batch_expand | ✅ keyword ×多个 | keyword ×N×M（各指各父） | 同上 | — |
-| google_search / bing_search.scroll_and_extract | ✅ keyword（查询词，从 URL q= 提取） | search_result、keyword（related_search）、people_also_ask、shopping_result | 无需 | — |
-| google/bing extract_page | ✅ page（输入即内容） | page_section ×N | 无需 | — |
+| google_search / bing_search.scroll_and_extract | ✅ keyword（查询词，run 必填参数；入口 URL 由 actor 固定构建） | search_result、keyword（related_search）、people_also_ask、shopping_result | 无需 | — |
+| web_page.extract | ✅ page（输入即内容：url 指向的页面建档为 page） | page_section ×N | 无需 | — |
 | trends.search_trends / regional_interest | ✅ keyword | keyword_trend ×1（+CSV 落盘） | time_range / geo | — |
 | trends.compare_keywords | ✅ keyword ×多个 | keyword_trend ×N | 同上 | — |
 | twitter_trending.scroll_and_extract | ❌ 榜单页不建档 | hot_topic ×N | — | — |

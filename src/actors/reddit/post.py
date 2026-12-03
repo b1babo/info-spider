@@ -18,13 +18,17 @@ class RedditPostActor(BaseActor):
     """Reddit 单个帖子 Actor"""
 
     actor_name = "reddit_post_actor"
-    actor_description = "Reddit 单个帖子操作Actor"
+    actor_description = (
+        "Reddit 单个帖子抓取Actor（含评论树）· 入口即帖子详情页 "
+        "https://www.reddit.com/comments/<id>/..."
+    )
     mode = "browser"
-    # run 初始化：单帖详情页（也可留给 action 参数传）
+    # run 初始化：post_url 必填（目标帖子的详情页 URL）
     run_schema = {
-        "url": {"required": False, "description": "单帖详情页 URL（init 导航用，也可不传）",
-                 "example": "https://www.reddit.com/r/{sub}/comments/{id}/..."},
-        "params": [],
+        "params": [
+            {"name": "post_url", "type": "string", "required": True,
+             "description": "帖子URL，如 https://www.reddit.com/r/ClaudeAI/comments/1uts1ra/..."},
+        ],
     }
 
     def setup_actions(self):
@@ -35,8 +39,8 @@ class RedditPostActor(BaseActor):
             description="访问单个Reddit帖子URL并提取内容",
             params_schema={
                 "params": [
-                    {"name": "post_url", "type": "string", "required": True,
-                     "description": "帖子URL，如 https://www.reddit.com/r/ClaudeAI/comments/1uts1ra/claude_code_turned_off_my_wifi_to_test_something/"},
+                    {"name": "post_url", "type": "string", "required": False,
+                     "description": "帖子URL（缺省用 run 时传入的），如 https://www.reddit.com/r/ClaudeAI/comments/1uts1ra/..."},
                     {"name": "extract_comments", "type": "boolean", "required": False, "default": True,
                      "description": "是否提取评论"},
                     {"name": "max_comments", "type": "integer", "required": False, "default": 50,
@@ -76,19 +80,38 @@ class RedditPostActor(BaseActor):
         },)
 
         # 初始化内部状态
+        self.current_post_url = ""  # run 时由 init 从参数写入
         self.resources: List[Resource] = []
         self._seen_comment_ids: set = set()  # 单帖评论去重（懒加载重复节点）
 
+    async def init(self, session, params: Dict[str, Any]) -> Dict[str, Any]:
+        """会话初始化：导航到 run 传入的帖子详情页（visit 可零参数直接抽取）"""
+        post_url = (params.get("post_url") or "").strip()
+        if not post_url:
+            return {"status": "error", "message": "post_url is required"}
+
+        self.current_post_url = post_url
+        logger.info(f"[init] 导航到帖子页: {post_url}")
+        await session.page.goto(post_url, timeout=60000)
+        await asyncio.sleep(2)
+        return {
+            "status": "success",
+            "message": "Reddit post actor initialized",
+            "actor": self.actor_name,
+            "url": session.page.url,
+            "title": await session.page.title(),
+        }
+
     async def action_visit(self, session, action_params: Dict[str, Any]) -> Dict[str, Any]:
         """访问单个Reddit帖子并提取内容"""
-        post_url = action_params.get('post_url')
+        post_url = (action_params.get('post_url') or self.current_post_url or "").strip()
         extract_comments = action_params.get('extract_comments', True)
         max_comments = action_params.get('max_comments', 50)
 
         if not post_url:
             return {
                 "status": "error",
-                "message": "Missing required parameter: post_url"
+                "message": "post_url is required（run 时未传且 visit 未指定）"
             }
 
         logger.info(f"[RedditPostActor] Visiting Reddit post: {post_url}")

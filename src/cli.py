@@ -81,10 +81,10 @@ def build_parser() -> argparse.ArgumentParser:
     # 会话
     parser.add_argument("--sessions", action="store_true", help="列出活跃会话")
     parser.add_argument("--run", type=str, metavar="ACTOR",
-                        help="实例化会话: --run ACTOR --profile P --url U")
+                        help="实例化会话: --run ACTOR --profile P --params '{\"username\": \"...\"}'")
     parser.add_argument("--profile", type=str, help="连接配置名（唯一兼容时省略）")
-    parser.add_argument("--url", type=str, help="目标 URL")
-    parser.add_argument("--params", type=str, help="其余初始化参数，JSON")
+    parser.add_argument("--url", type=str, help="目标 URL（仅 run_schema 声明 url 的 actor，如 web_page_actor）")
+    parser.add_argument("--params", type=str, help="run 初始化参数 JSON（username/query/subreddit 等语义参数）")
     parser.add_argument("--session", type=str, metavar="SESSION_ID",
                         help="配合 --action / --close 使用")
     parser.add_argument("--action", type=str, help="要执行的业务 action")

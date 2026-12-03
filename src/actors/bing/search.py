@@ -6,17 +6,19 @@ Bing Search Actor - Bing 搜索结果抓取
 - 相关搜索
 - 人们也在问
 
+入口 URL 由 actor 固定构建（https://www.bing.com/search?q=<query>），
+不作为参数暴露；通用页面抽取见 web_page_actor。
+
 遵循 init -> extract -> cleanup 生命周期模式（create/status/close 已并入生命周期）
 """
 import logging
 import asyncio
 import hashlib
 from typing import List, Dict, Any, Optional
-from urllib.parse import urlencode, urlparse, parse_qs
+from urllib.parse import urlencode
 
 from src.actors.base import BaseActor
 from src.models import Resource, Author, Analytics, keyword_id
-from src.page_extract import extract_and_save
 
 logger = logging.getLogger(__name__)
 
@@ -91,17 +93,18 @@ class BingSearchActor(BaseActor):
     """Bing 搜索 Actor - 搜索结果抓取"""
 
     actor_name = "bing_search_actor"
-    actor_description = "Bing 搜索结果抓取（浏览器模式）"
+    actor_description = (
+        "Bing 搜索结果抓取（浏览器模式）· 固定入口 "
+        "https://www.bing.com/search?q=<query>"
+    )
     mode = "browser"
-    # run 初始化：query 为主输入（也可直接给搜索结果 URL），二选一必填；hl/gl 为地区×语言提示
+    # run 初始化：query 必填（入口 URL 由 actor 固定构建，不是输入项）；hl/gl 为地区×语言提示
     run_schema = {
-        "url": {"required": False, "description": "Bing 搜索结果 URL（与 query 二选一，优先 query）"},
         "params": [
-            {"name": "query", "type": "string", "required": False, "description": "搜索关键词（与 url 二选一）"},
+            {"name": "query", "type": "string", "required": True, "description": "搜索关键词"},
             {"name": "hl", "type": "string", "required": False, "description": "界面语言（如 zh-cn）"},
             {"name": "gl", "type": "string", "required": False, "description": "地区（如 US）"},
         ],
-        "requires_any": ["query", "url"],
     }
 
     # Bing 搜索 URL
@@ -109,43 +112,6 @@ class BingSearchActor(BaseActor):
 
     def setup_actions(self):
         """注册所有业务 Actions（create/status/close 已并入 init/cleanup 生命周期）"""
-
-        self.register_action(
-            "extract_page",
-            self.action_extract_page,
-            description="抽取当前已导航页面的 title/meta/H2 章节（任意 URL，通用选择器）",
-            params_schema={
-                "params": [
-                    {"name": "max_sections", "type": "integer", "required": False, "default": 20}
-                ]
-            }
-        ,
-    result_schema={
-                "status": {
-                        "type": "string",
-                        "description": "success | error"
-                },
-                "url": {
-                        "type": "string",
-                        "description": "抽取的页面 URL"
-                },
-                "title": {
-                        "type": "string",
-                        "description": "页面标题"
-                },
-                "meta_description": {
-                        "type": "string",
-                        "description": "meta description"
-                },
-                "section_count": {
-                        "type": "integer",
-                        "description": "章节数（章节已入库为 page_section，挂在 page 的 output_ids 下）"
-                },
-                "storage_stats": {
-                        "type": "object",
-                        "description": "落库统计 {total, added, updated, skipped}"
-                }
-        },)
 
         self.register_action(
             "scroll_and_extract",
@@ -205,32 +171,19 @@ class BingSearchActor(BaseActor):
     # ===== 生命周期 =====
 
     async def init(self, session, params: Dict[str, Any]) -> Dict[str, Any]:
-        """会话初始化：构建搜索 URL 并导航（query 或任意 url；hl/gl 为地区×语言提示）"""
-        query = params.get("query", "")
-        url = params.get("url") or session.url or ""
+        """会话初始化：由 query 构建固定入口的搜索 URL 并导航（hl/gl 为地区×语言提示）"""
+        query = (params.get("query") or "").strip()
+        if not query:
+            return {"status": "error", "message": "query is required"}
 
-        # 如果提供了 query，构建 Bing 搜索 URL
-        if query:
-            self.current_query = query
-            query_params: Dict[str, Any] = {"q": query}
-            # 地区×语言提示：hl→setlang，gl→cc（缺省不拼，保持原行为）
-            if params.get("hl"):
-                query_params["setlang"] = params["hl"]
-            if params.get("gl"):
-                query_params["cc"] = params["gl"]
-            url = f"{self.SEARCH_URL}?{urlencode(query_params)}"
-        elif url:
-            # 如果提供了 url，从中提取查询参数
-            self.current_url = url
-            try:
-                parsed = urlparse(url)
-                qs = parse_qs(parsed.query)
-                self.current_query = qs.get("q", [""])[0]
-            except:
-                self.current_query = ""
-        else:
-            return {"status": "error", "message": "query or url is required"}
-
+        self.current_query = query
+        query_params: Dict[str, Any] = {"q": query}
+        # 地区×语言提示：hl→setlang，gl→cc（缺省不拼，保持原行为）
+        if params.get("hl"):
+            query_params["setlang"] = params["hl"]
+        if params.get("gl"):
+            query_params["cc"] = params["gl"]
+        url = f"{self.SEARCH_URL}?{urlencode(query_params)}"
         self.current_url = url
 
         logger.info(f"[init] 导航到: {url}")
@@ -272,11 +225,6 @@ class BingSearchActor(BaseActor):
         }
 
     # ===== Bing特定Actions =====
-
-    async def action_extract_page(self, session, action_params: Dict[str, Any]) -> Dict[str, Any]:
-        """抽取当前已导航页面并落库（page + page_section，章节进 page 的 output_ids）"""
-        max_sections = action_params.get("max_sections", 20)
-        return await extract_and_save(session, "Bing Search", max_sections=max_sections)
 
     async def action_scroll_and_extract(self, session, action_params: Dict[str, Any]) -> Dict[str, Any]:
         """滚动页面并提取结果并保存到数据库"""

@@ -113,6 +113,7 @@ _PLATFORM_SLUGS = {
     "google suggest": "google_suggest",
     "google search": "google_search",
     "bing search": "bing",
+    "web": "web",
 }
 
 

@@ -100,11 +100,12 @@ GET /actions-log?session=     # action 执行历史（原 task_runs → action_r
 # 0. 看有哪些能力、每个 action 要什么参数
 curl http://127.0.0.1:7666/actors
 
-# 1. 实例化：能力 + 连接 + 目标
+# 1. 实例化：能力 + 连接 + 目标（语义参数；入口 URL 由 actor 固定构建）
 curl -X POST http://127.0.0.1:7666/actors/twitter_user_actor/run \
   -H 'Content-Type: application/json' \
-  -d '{"profile": "twitter", "url": "https://x.com/elonmusk"}'
+  -d '{"profile": "twitter", "params": {"username": "elonmusk"}}'
 # → {"session_id": "sess_7f3a9c2e", ...}
+# 通用页面抽取才传 url：POST /actors/web_page_actor/run -d '{"url": "https://example.com/a"}'
 
 # 2. 调 action（可反复调多个）
 curl -X POST http://127.0.0.1:7666/sessions/sess_7f3a9c2e/actions/fetch_tweets -d '{}'
@@ -123,7 +124,7 @@ python main.py --actors                  # 能力清单
 python main.py --profiles                # 连接清单
 python main.py --sessions                # 活跃会话
 
-python main.py --run twitter_user_actor --profile twitter --url https://x.com/elonmusk
+python main.py --run twitter_user_actor --profile twitter --params '{"username": "elonmusk"}'
 # → sess_7f3a9c2e
 
 python main.py --session sess_7f3a9c2e --action scroll_and_extract \

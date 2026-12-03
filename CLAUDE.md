@@ -32,6 +32,7 @@ src/
 │   ├── reddit/            # community, post
 │   ├── google/            # trends, suggest(api), search
 │   ├── bing/              # search
+│   ├── web/               # page(通用页面抽取，任意 URL)
 │   └── product_hunt/      # hunt(api)
 ├── browser/connector.py   # BrowserConnection: CDP 连接 + context/page 生命周期
 ├── profiles/manager.py    # ProfileManager: 占用锁(409)/健康探测/列表
@@ -62,7 +63,7 @@ src/
 
 ### BaseActor (`src/actors/base.py`)
 
-- 类属性：`actor_name` / `actor_description` / `mode`（`"browser"` 或 `"api"`）/ `run_schema`（run 初始化参数 schema：`{"url": {required, default, description, example} 或 None}` + `params`（与 action params_schema 同构）+ `requires_any`（如 `["query", "url"]` 二选一）；缺省按 mode 推导 —— browser 要求 url、api 忽略 url。语义固定的入口页用 `url.default`（init 缺省回退，agent 可零参数运行）。run 端点建连接前按它预检，缺必填直接 400；Web UI 运行弹层按它渲染表单
+- 类属性：`actor_name` / `actor_description` / `mode`（`"browser"` 或 `"api"`）/ `run_schema`（run 初始化参数 schema：`params`（与 action params_schema 同构）+ 可选 `url` 条目 + `requires_any`；缺省按 mode 推导 —— browser 要求 url、api 忽略 url。**约定：入口 URL 一律由 actor 构建，不作为输入暴露**——语义参数必填（`query`/`username`/`subreddit`/`tweet_url` 等，init 拼出固定入口，入口写进 actor_description）或常量入口（trending/random_reading 零参数）；`url` 键只保留给"目标即任意 URL"的 actor（web_page_actor）。url 键缺省与 `"url": None` 等价。run 端点建连接前按它预检，缺必填直接 400；Web UI 运行弹层按它渲染表单
 - `setup_actions()` 中 `register_action(name, handler, description, params_schema, result_schema)` 注册业务 action（`result_schema`：返回值键 → {type, description}，暴露给 `GET /api/actors` 供 agent/MCP 做 outputSchema 映射；缺省只声明 `status` 键）
 - handler 签名：`async def handler(self, session, params) -> Dict`，返回至少含 `"status"`
 - 生命周期：`async def init(self, session, params)`（默认：有 url 则导航；可覆写做登录/搜索页跳转）、`async def cleanup(self, session)`（停止标志位；**不要**自己关 page，连接由 SessionManager 收）
@@ -70,7 +71,7 @@ src/
 
 ### 数据模型 (`src/models.py`)
 
-`Resource`（`resource_type` 必填枚举 + `platform` slug + `Analytics` + `conditions` + 内存嵌套 `comment_resource`）、`Author`、`Analytics`（6 项指标）、`Profile`、`DedupConfig`、`AppConfig`。平台 slug：x / reddit / product_hunt / google_trends / google_suggest / google_search / bing。
+`Resource`（`resource_type` 必填枚举 + `platform` slug + `Analytics` + `conditions` + 内存嵌套 `comment_resource`）、`Author`、`Analytics`（6 项指标）、`Profile`、`DedupConfig`、`AppConfig`。平台 slug：x / reddit / product_hunt / google_trends / google_suggest / google_search / bing / web。
 
 **关系模型（定稿见 `docs/schema-design.md`）**：资源间的全部联系 = 两个正向 id 数组——`output_ids`（输入→输出：词生词、查询→结果、页→章节、推文→回复、楼中楼）与 `comment_ids`（评论也是资源，入主表）。没有关系表、没有 comments 附表。actor 采集时把输入建档为父资源（keyword/page/主推文），调 `session.save_resources(children, parent_resource=父)` 由 storage 维护数组；`keyword_id(词)` 让 suggest/search/trends 的同一个词命中同一行（词谱系跨平台串联）。
 
@@ -118,7 +119,8 @@ python main.py --profiles
 python main.py --check-profile twitter   # CDP 探测 → online/offline
 
 # 会话生命周期
-python main.py --run twitter_user_actor --profile twitter --url https://x.com/elonmusk
+python main.py --run twitter_user_actor --profile twitter --params '{"username": "elonmusk"}'
+python main.py --run web_page_actor --profile twitter --url https://example.com/article   # 通用页面抽取才传 url
 python main.py --session sess_xxx --action scroll_and_extract \
   --action-params '{"scroll_times": 20, "max": 100}'
 python main.py --session sess_xxx --close
@@ -142,11 +144,17 @@ from src.models import Resource
 
 class MyPlatformActor(BaseActor):
     actor_name = "my_platform_actor"
-    actor_description = "我的平台 Actor"
+    actor_description = "我的平台 Actor · 固定入口 https://myplatform.com/<username>"
     mode = "browser"                     # 或 "api"
+    # 入口 URL 由 actor 构建：语义参数必填（url 键不出现；仅 web_page_actor 这类"目标即任意 URL"才声明）
+    run_schema = {
+        "params": [{"name": "username", "type": "string", "required": True,
+                    "description": "用户名"}],
+    }
 
     def setup_actions(self):
-        self.resources = []              # 实例状态在这里初始化
+        self.username = ""               # 实例状态在这里初始化（init 写入）
+        self.resources = []
         self.register_action(
             "extract_data", self.action_extract_data,
             description="提取数据",
@@ -155,8 +163,9 @@ class MyPlatformActor(BaseActor):
         )
 
     async def init(self, session, params):
-        """run 时调用：导航/校验。url 已在 session.url，也可用 params 覆盖"""
-        url = params.get("url") or session.url
+        """run 时调用：由语义参数构建固定入口并导航（必填已在 run 端点预检 400）"""
+        self.username = (params.get("username") or "").strip().lstrip("@")
+        url = f"https://myplatform.com/{self.username}"
         await session.page.goto(url)
         return {"status": "success", "url": session.page.url}
 

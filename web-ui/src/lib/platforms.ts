@@ -13,6 +13,7 @@ export const PLATFORMS: PlatformMeta[] = [
   { id: "google_suggest", label: "Google Suggest", color: "var(--p-gs)" },
   { id: "google_search", label: "Google Search", color: "var(--p-gsearch)" },
   { id: "bing", label: "Bing", color: "var(--p-bing)" },
+  { id: "web", label: "Web", color: "var(--p-web)" },
 ];
 
 const PLATFORM_MAP: Record<string, PlatformMeta> = Object.fromEntries(

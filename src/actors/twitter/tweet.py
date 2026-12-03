@@ -40,13 +40,17 @@ class TwitterTweetActor(BaseActor):
     """Twitter/X 单条推文 Actor"""
 
     actor_name = "twitter_tweet_actor"
-    actor_description = "Twitter/X 单条推文操作Actor，自动判断推文或文章类型"
+    actor_description = (
+        "Twitter/X 单条推文操作Actor，自动判断推文或文章类型 · "
+        "入口即推文 status 页 https://x.com/<user>/status/<id>"
+    )
     mode = "browser"
-    # run 初始化：单条推文/文章的 status 页（也可留给 action 参数传）
+    # run 初始化：tweet_url 必填（目标推文/文章的 status 页 URL）
     run_schema = {
-        "url": {"required": False, "description": "单条推文/文章的 status 页 URL（init 导航用，也可不传）",
-                 "example": "https://x.com/{user}/status/{id}"},
-        "params": [],
+        "params": [
+            {"name": "tweet_url", "type": "string", "required": True,
+             "description": "推文/文章 URL，如 https://x.com/Kristof_Poland/status/2075539011502817493"},
+        ],
     }
 
     def setup_actions(self):
@@ -58,8 +62,8 @@ class TwitterTweetActor(BaseActor):
             description="访问单条推文URL并自动判断类型（推文/文章）",
             params_schema={
                 "params": [
-                    {"name": "tweet_url", "type": "string", "required": True,
-                     "description": "推文URL，如 https://x.com/Kristof_Poland/status/2075539011502817493"},
+                    {"name": "tweet_url", "type": "string", "required": False,
+                     "description": "推文URL（缺省用 run 时传入的），如 https://x.com/Kristof_Poland/status/2075539011502817493"},
                     {"name": "extract_replies", "type": "boolean", "required": False, "default": False,
                      "description": "是否提取回复"},
                     {"name": "max_replies", "type": "integer", "required": False, "default": 20,
@@ -103,20 +107,39 @@ class TwitterTweetActor(BaseActor):
         },)
 
         # 初始化内部状态
+        self.current_tweet_url = ""  # run 时由 init 从参数写入
         self.resources: List[Resource] = []
         self.reply_resources: List[Resource] = []  # 回复推文（visit 时以主推文为父入库）
         self.detected_type: Optional[str] = None  # 'tweet' 或 'article'
 
+    async def init(self, session, params: Dict[str, Any]) -> Dict[str, Any]:
+        """会话初始化：导航到 run 传入的推文 status 页（visit 可零参数直接抽取）"""
+        tweet_url = (params.get("tweet_url") or "").strip()
+        if not tweet_url:
+            return {"status": "error", "message": "tweet_url is required"}
+
+        self.current_tweet_url = tweet_url
+        logger.info(f"[init] 导航到推文页: {tweet_url}")
+        await session.page.goto(tweet_url, timeout=60000)
+        await asyncio.sleep(2)
+        return {
+            "status": "success",
+            "message": "Twitter tweet actor initialized",
+            "actor": self.actor_name,
+            "url": session.page.url,
+            "title": await session.page.title(),
+        }
+
     async def action_visit(self, session, action_params: Dict[str, Any]) -> Dict[str, Any]:
         """访问单条推文URL并自动判断类型"""
-        tweet_url = action_params.get('tweet_url')
+        tweet_url = (action_params.get('tweet_url') or self.current_tweet_url or "").strip()
         extract_replies = action_params.get('extract_replies', False)
         max_replies = action_params.get('max_replies', 20)
 
         if not tweet_url:
             return {
                 "status": "error",
-                "message": "Missing required parameter: tweet_url"
+                "message": "tweet_url is required（run 时未传且 visit 未指定）"
             }
 
         logger.info(f"[TwitterTweetActor] Visiting: {tweet_url}")

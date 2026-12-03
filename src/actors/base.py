@@ -110,7 +110,7 @@ class BaseActor:
             return self.run_schema
         if self.mode == "browser":
             return {"url": {"required": True, "description": "初始化导航的目标页面"}, "params": []}
-        return {"url": None, "params": []}
+        return {"params": []}  # api 模式无 url 输入（缺键与 "url": None 等价）
 
     def validate_run(self, url: Optional[str], params: Dict[str, Any]) -> Optional[str]:
         """按 run_schema 预检 run 参数，返回错误信息（None = 通过）。

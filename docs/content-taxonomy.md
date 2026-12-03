@@ -22,7 +22,7 @@
 | `search_result` | 搜索结果 | 搜索/抽取类 | google + bing（统一） | `<hash(url)>` | 全 0；rank 在 raw_json 的 urls 里 |
 | `people_also_ask` | 相关问题 | 搜索/抽取类 | google_search 独有（bing 的相关问题区块解析为 keyword 相关搜索；bing 的 PAA 手风琴 stub 未实现，且该区块在当前环境加载失败） | `gs_paa_<hash>` | 全 0 |
 | `shopping_result` | 购物建议 | 搜索/抽取类 | google_search 独有 | `gs_rp_<hash>` | 全 0 |
-| `page` | 页面 | 搜索/抽取类 | google/bing extract_page | `pg_<md5(url)[:12]>` | 全 0 |
+| `page` | 页面 | 搜索/抽取类 | web_page_actor | `pg_<md5(url)[:12]>` | 全 0 |
 | `page_section` | 页面章节 | 搜索/抽取类 | 同上 | `pg_<base>_<rank>` | 全 0；挂在 page 的 output_ids |
 
 ## 二、两种关系（全部在 resource 行上）
@@ -46,7 +46,7 @@
 
 ## 四、各 Actor 输入输出明细
 
-约定：**输入建档** = run/action 的输入若是"内容"（词/页面/主推文）则建为父资源；**产出** = 落库 Resource（进父的 output_ids）。
+约定：**输入建档** = run/action 的输入若是"内容"（词/页面/主推文）则建为父资源；**产出** = 落库 Resource（进父的 output_ids）。run 参数一律语义化（query/username/subreddit/tweet_url 等），入口 URL 由 actor 固定构建不对外暴露——`url` 键仅 web_page_actor（目标即任意 URL）。
 
 ### 1. google_suggest_actor `[api]` — 关键词挖掘
 
@@ -60,12 +60,11 @@ keyword 字段：`content`=词本身；`resource_url`=google.com/search?q=<词>�
 
 ### 2/3. google_search_actor 与 bing_search_actor `[browser]` — SERP
 
-run 时 URL = 搜索结果页；从 URL 提取查询词建档。
+run 时必填 query（入口 URL 由 actor 固定构建，不对外暴露；引擎区分靠 platform）。
 
 | action | 输入建档 | 产出 |
 |---|---|---|
 | `scroll_and_extract` | ✅ keyword（查询词） | search_result + keyword（相关搜索）+ people_also_ask +（google）shopping_result（购物包按出口地区出现与否） |
-| `extract_page` | ✅ page（输入即内容） | page_section ×N |
 
 ### 4. google_trends_actor `[browser]` — 趋势
 
@@ -77,14 +76,14 @@ run 时 URL = 搜索结果页；从 URL 提取查询词建档。
 
 相关查询词不再塞 hashtags——建档为 keyword 进输入词的 output_ids。
 
-### 5. twitter_trending_actor `[browser]` — X 热门话题
+### 5. twitter_trending_actor `[browser]` — X 热门话题（固定入口 x.com/explore/trending，零参数）
 
 | action | 输入建档 | 产出 |
 |---|---|---|
 | `scroll_and_extract` | ❌ 榜单页不建档 | hot_topic ×N（reply_count=相关推文数） |
 | `intercept_response` | — | 开关，无产出 |
 
-### 6. twitter_user_actor `[browser]` — 用户主页
+### 6. twitter_user_actor `[browser]` — 用户主页（run 必填 username → x.com/<username>）
 
 | action | 输入建档 | 产出 |
 |---|---|---|
@@ -93,20 +92,20 @@ run 时 URL = 搜索结果页；从 URL 提取查询词建档。
 | `fetch_articles` | ❌ | article ×N |
 | `intercept_response` | — | 开关 |
 
-### 7/8. twitter_article_actor / twitter_random_reading_actor `[browser]`
+### 7/8. twitter_article_actor / twitter_random_reading_actor `[browser]`（article run 必填 username；random_reading 固定入口 x.com/home 零参数）
 
 | action | 输入建档 | 产出 |
 |---|---|---|
 | article.`scroll_and_extract` | ❌ | article ×N |
 | random_reading.`scroll_and_extract` | ❌ | tweet + article 混合流 ×N |
 
-### 9. twitter_tweet_actor `[browser]` — 单条推文
+### 9. twitter_tweet_actor `[browser]` — 单条推文（run 必填 tweet_url → init 即导航，visit 可零参数）
 
 | action | 输入建档 | 产出 |
 |---|---|---|
 | `visit` | ✅ 主推文（tweet/article） | 回复 tweet ×N（`extract_replies=true` 时**真正入库**，进主推文 output_ids；action 返回值只带前 5 条预览） |
 
-### 10/11. reddit_community_actor 与 reddit_post_actor `[browser]`
+### 10/11. reddit_community_actor 与 reddit_post_actor `[browser]`（community run 必填 subreddit；post run 必填 post_url，visit 可零参数）
 
 | action | 输入建档 | 产出 | 评论 |
 |---|---|---|---|
@@ -118,6 +117,15 @@ run 时 URL = 搜索结果页；从 URL 提取查询词建档。
 | action | 输入建档 | 产出 | 评论 |
 |---|---|---|---|
 | `extract` | ❌ topic 过滤不建档 | product ×N（hashtags=topics） | comment ×N 进 comment_ids |
+
+### 13. web_page_actor `[browser]` — 通用页面抽取
+
+任意 URL 的正文抽取（从 google/bing 搜索 actor 迁出——搜索 actor 只产搜索结果，
+页面抽取独立成 actor，入口 url 必填）。platform=`web`（与站点无关）。
+
+| action | 输入建档 | 产出 |
+|---|---|---|
+| `extract` | ✅ page（输入即内容：url 指向的页面建档为 page） | page_section ×N |
 
 ## 五、UI 呈现约定（已实现）
 

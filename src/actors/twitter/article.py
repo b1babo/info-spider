@@ -27,13 +27,16 @@ class TwitterArticleActor(BaseActor):
     """Twitter/X 文章页面 Actor"""
 
     actor_name = "twitter_article_actor"
-    actor_description = "Twitter/X 文章（Article）抓取Actor：列表+逐篇正文"
+    actor_description = (
+        "Twitter/X 文章（Article）抓取Actor：列表+逐篇正文 · 固定入口 "
+        "https://x.com/<username>/articles"
+    )
     mode = "browser"
-    # run 初始化：用户文章列表页（init 自动补 /articles 后缀；传单篇 status URL 也可）
+    # run 初始化：username 必填（入口 URL 由 actor 固定构建，不是输入项）
     run_schema = {
-        "url": {"required": True, "description": "用户文章列表页（自动补 /articles 后缀；传单篇 status URL 也可以）",
-                 "example": "https://x.com/{user}/articles"},
-        "params": [],
+        "params": [
+            {"name": "username", "type": "string", "required": True, "description": "用户名（不含 @，如 elonmusk）"},
+        ],
     }
 
     def setup_actions(self):
@@ -71,6 +74,7 @@ class TwitterArticleActor(BaseActor):
         },)
 
         # 内部状态
+        self.username = ""  # run 时由 init 从参数写入
         self.resources: List[Resource] = []
         self._response_handler_registered = False
         self.out_time_time_number = 0
@@ -84,15 +88,13 @@ class TwitterArticleActor(BaseActor):
     # ===== 生命周期 =====
 
     async def init(self, session, params: Dict[str, Any]) -> Dict[str, Any]:
-        """会话初始化：导航到用户文章页并开启列表响应拦截（url 随 run 传入）"""
-        url = params.get('url') or session.url
-        if not url:
+        """会话初始化：由 username 构建固定入口的文章列表 URL 并导航，开启列表响应拦截"""
+        username = (params.get("username") or "").strip().lstrip("@")
+        if not username:
             return {"status": "error",
-                    "message": "Missing required parameter: url (not found in run params)"}
-        # 确保以 /articles 结尾
-        if not url.rstrip("/").endswith("/articles"):
-            base = url.split("/articles")[0]
-            url = f"{base}/articles"
+                    "message": "username is required"}
+        self.username = username
+        url = f"https://x.com/{username}/articles"
 
         self._response_handler_registered = False
         await self._enable_listing_intercept(session)
