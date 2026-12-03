@@ -22,7 +22,7 @@ class TwitterTrendingActor(BaseActor):
     actor_name = "twitter_trending_actor"
     actor_description = (
         "Twitter/X 热门话题（Trending）抓取Actor · 固定入口 "
-        "https://x.com/explore/trending"
+        "https://x.com/explore/tabs/trending"
     )
     mode = "browser"
     # run 初始化：无参数（入口 URL 固定，不对外暴露）
@@ -30,8 +30,9 @@ class TwitterTrendingActor(BaseActor):
         "params": [],
     }
 
-    # 固定趋势页入口
-    TRENDING_URL = "https://x.com/explore/trending"
+    # 固定趋势页入口（2026-12 验证：旧 /explore/trending 被重定向到空白的 /explore，
+    # 新规范路径为 /explore/tabs/trending，GenericTimelineById 端点与解析结构未变）
+    TRENDING_URL = "https://x.com/explore/tabs/trending"
 
     def setup_actions(self):
         """注册所有Twitter业务 Actions（create/status/close 已并入 init/cleanup 生命周期）"""
@@ -251,6 +252,8 @@ class TwitterTrendingActor(BaseActor):
     def _extract_trend_data(self, item_content: dict) -> Optional[Resource]:
         """提取单条趋势数据"""
         resource_content = item_content.get("name", "")
+        if not resource_content:
+            return None  # 空条目（占位/尾部项）不入库
         trend_url = item_content.get("trend_url", {})
         resource_url = trend_url.get("url", "")
 
