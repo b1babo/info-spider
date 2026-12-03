@@ -118,7 +118,7 @@ export function Overview() {
               <div className="card-hint">每次 action 执行的记录 · 对应 action_runs 表</div>
             </div>
           </div>
-          <div style={{ marginTop: 8 }}>
+          <div style={{ padding: "12px 20px 16px" }}>
             {runs.data
               ? <RunsTable runs={runs.data.items} limit={8} compact />
               : <Loading />}

@@ -24,8 +24,8 @@ export function StatCard({ label, value, hint, icon }: {
   return (
     <div className="stat-card">
       <div className="stat-top">
-        <span className="stat-label">{label}</span>
         {icon && <span className="stat-ico">{icon}</span>}
+        <span className="stat-label">{label}</span>
       </div>
       <div className="stat-value num">{value}</div>
       {hint && <div className="stat-hint">{hint}</div>}

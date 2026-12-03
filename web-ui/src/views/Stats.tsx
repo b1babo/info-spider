@@ -202,8 +202,9 @@ export function Stats() {
           : !actors.data ? <Loading />
           : actors.data.items.length === 0 ? <Empty icon={<IconDatabase size={26} />}>还没有执行记录</Empty>
           : (
-            <div className="tbl-wrap">
-              <table className="tbl compact">
+            <div style={{ padding: "12px 20px 16px" }}>
+              <div className="tbl-wrap">
+                <table className="tbl compact">
                 <thead>
                   <tr>
                     <th>能力</th>
@@ -237,6 +238,7 @@ export function Stats() {
                   })}
                 </tbody>
               </table>
+              </div>
             </div>
           )}
       </div>

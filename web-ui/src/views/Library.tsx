@@ -115,13 +115,8 @@ export function Library() {
           <select className="select" value={sort} onChange={e => { setSort(e.target.value); setOffset(0); }}>
             {SORTS.map(s => <option key={s.id} value={s.id}>按{s.label}</option>)}
           </select>
-          <div className="search-box" style={{ marginLeft: "auto" }}>
-            <span className="s-ico"><IconSearch size={14} /></span>
-            <input placeholder="搜内容 / 作者 / 标签…" value={qInput}
-              onChange={e => setQInput(e.target.value)} />
-          </div>
         </div>
-        {/* —— 高级筛选行：入库时间范围 + 谱系维度（对应 API first_seen_after/before · has_outputs/has_comments）—— */}
+        {/* —— 高级筛选行：入库时间范围 + 谱系维度（对应 API first_seen_after/before · has_outputs/has_comments）；搜索靠右 —— */}
         <div className="filterbar" style={{ borderTop: "1px dashed var(--border)", paddingTop: 10 }}>
           <span className="filter-label">入库时间</span>
           <input type="date" className="date-input" value={fsFrom}
@@ -134,8 +129,13 @@ export function Library() {
                   onClick={() => { setHasOut(!hasOut); setOffset(0); }}>有产出</button>
           <button className={"chip-toggle" + (hasCmt ? " on" : "")} title="只看挂有评论的资源"
                   onClick={() => { setHasCmt(!hasCmt); setOffset(0); }}>有评论</button>
+          <div className="search-box" style={{ marginLeft: "auto" }}>
+            <span className="s-ico"><IconSearch size={14} /></span>
+            <input placeholder="搜内容 / 作者 / 标签…" value={qInput}
+              onChange={e => setQInput(e.target.value)} />
+          </div>
           {(fsFrom || fsTo || hasOut || hasCmt) && (
-            <button className="btn ghost" style={{ height: 26, fontSize: 12, marginLeft: "auto" }}
+            <button className="btn ghost" style={{ height: 26, fontSize: 12 }}
                     onClick={() => { setFsFrom(""); setFsTo(""); setHasOut(false); setHasCmt(false); setOffset(0); }}>
               清除筛选
             </button>

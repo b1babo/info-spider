@@ -175,6 +175,8 @@ a { color: inherit; text-decoration: none; }
 .stat-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-bottom: 14px; }
 .stat-card { padding: 16px 18px 14px; }
 .stat-label { font-size: 12px; color: var(--text-2); }
+.stat-top { display: flex; align-items: center; gap: 6px; }
+.stat-ico { display: inline-flex; align-items: center; color: var(--text-3); }
 .stat-value { font-size: 27px; font-weight: 650; letter-spacing: -0.02em; margin-top: 5px; line-height: 1.15; }
 .stat-value .unit { font-size: 13px; font-weight: 500; color: var(--text-3); margin-left: 3px; letter-spacing: 0; }
 .stat-foot { display: flex; align-items: center; justify-content: space-between; margin-top: 8px; min-height: 20px; }
@@ -186,7 +188,9 @@ a { color: inherit; text-decoration: none; }
 
 /* ---------- 网格 ---------- */
 .grid-3 { display: grid; grid-template-columns: 2fr 1fr; gap: 14px; margin-bottom: 14px; }
-.grid-3b { display: grid; grid-template-columns: 2fr 1fr; gap: 14px; }
+.grid-3b { display: grid; grid-template-columns: 2fr 1fr; gap: 14px; margin-bottom: 14px; }
+/* 直接堆叠在页面里的整宽卡片（统计页等）与后续内容的间距 */
+.view-wrap > .card { margin-bottom: 14px; }
 
 /* ---------- 平台 chip ---------- */
 .pchip {

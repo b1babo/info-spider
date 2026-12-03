@@ -230,7 +230,7 @@ export function SessionDetail() {
                   <div className="card-hint">该会话的 action_runs 记录</div>
                 </div>
               </div>
-              <div style={{ padding: "0 20px 16px" }}>
+              <div style={{ padding: "12px 20px 16px" }}>
                 {runs.data ? (
                   runs.data.items.length > 0
                     ? <RunsTable runs={runs.data.items} compact />
