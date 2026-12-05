@@ -103,7 +103,7 @@ run 时必填 query（入口 URL 由 actor 固定构建，不对外暴露；引�
 
 | action | 输入建档 | 产出 |
 |---|---|---|
-| `visit` | ✅ 主推文（tweet/article） | 回复 tweet ×N（`extract_replies=true` 时**真正入库**，进主推文 output_ids；action 返回值只带前 5 条预览） |
+| `visit` | ✅ 主推文（tweet/article） | 回复 tweet ×N（`extract_replies` 默认开启；TweetDetail 拦截 + reply_to 链式过滤——只收 reply_to 指向主推文或已收回复的推文（楼中楼），"发现更多"推荐模块与推广注入排除；回复挂主推文 output_ids（关系①）且带 reply_to 溯源链接；action 返回值只带前 5 条预览） |
 
 ### 10/11. reddit_community_actor 与 reddit_post_actor `[browser]`（community run 必填 subreddit；post run 必填 post_url，visit 可零参数）
 

@@ -42,7 +42,9 @@ class TwitterTweetActor(BaseActor):
     actor_name = "twitter_tweet_actor"
     actor_description = (
         "Twitter/X 单条推文操作Actor，自动判断推文或文章类型 · "
-        "入口即推文 status 页 https://x.com/<user>/status/<id>"
+        "入口即推文 status 页 https://x.com/<user>/status/<id> · "
+        "visit 默认连回复一起抓取：回复是 tweet 资源挂主推文 output_ids，"
+        "带 reply_to 溯源链接（推荐/推广推文自动排除）"
     )
     mode = "browser"
     # run 初始化：tweet_url 必填（目标推文/文章的 status 页 URL）
@@ -59,13 +61,15 @@ class TwitterTweetActor(BaseActor):
         self.register_action(
             "visit",
             self.action_visit,
-            description="访问单条推文URL并自动判断类型（推文/文章）",
+            description="访问单条推文URL并自动判断类型（推文/文章），默认连回复一起抓取入库",
             params_schema={
                 "params": [
                     {"name": "tweet_url", "type": "string", "required": False,
                      "description": "推文URL（缺省用 run 时传入的），如 https://x.com/Kristof_Poland/status/2075539011502817493"},
                     {"name": "extract_replies", "type": "boolean", "required": False, "default": True,
-                     "description": "是否提取回复（默认开启，与 reddit_post_actor 的 visit 保持一致）"},
+                     "description": "是否提取回复（默认开启，与 reddit_post_actor 的 visit 保持一致）；"
+                                    "语义过滤：只收 reply_to 指向主推文或已收回复的推文（楼中楼），"
+                                    "'发现更多'推荐与推广注入自动排除"},
                     {"name": "max_replies", "type": "integer", "required": False, "default": 20,
                      "description": "最大回复数量"}
                 ]
