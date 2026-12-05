@@ -37,6 +37,7 @@ CREATE TABLE IF NOT EXISTS resources (
     first_seen_at         TEXT NOT NULL,
     last_seen_at          TEXT NOT NULL,
     capture_count         INTEGER NOT NULL DEFAULT 1,
+    first_session_id      TEXT NOT NULL DEFAULT '',        -- 建档会话（仅 INSERT 写入，UPDATE 永不覆盖）
     last_session_id       TEXT NOT NULL DEFAULT '',
     last_actor            TEXT NOT NULL DEFAULT '',
     raw_json              TEXT NOT NULL                    -- 完整 Resource（resource_links/is_pinned 等只存这里，不设列）
@@ -93,6 +94,22 @@ CREATE TABLE IF NOT EXISTS action_runs (
 );
 CREATE INDEX IF NOT EXISTS idx_runs_session ON action_runs(session_id);
 CREATE INDEX IF NOT EXISTS idx_runs_started ON action_runs(started_at);
+
+-- 会话实体：内存 Session 对象依旧不持久化（重启即失效），这里落的是它的
+-- 元数据轨迹——run 时 INSERT，close 时 UPDATE 收口；resources.first_session_id /
+-- action_runs.session_id / analytics_history.session_id 都指向本表 session_id
+CREATE TABLE IF NOT EXISTS sessions (
+    session_id   TEXT PRIMARY KEY,
+    actor        TEXT NOT NULL,
+    profile      TEXT NOT NULL DEFAULT '',
+    mode         TEXT NOT NULL DEFAULT '',
+    url          TEXT NOT NULL DEFAULT '',     -- run 入口 URL（api 模式常为空）
+    run_params   TEXT NOT NULL DEFAULT '{}',   -- run 初始化参数 json
+    created_at   TEXT NOT NULL,
+    closed_at    TEXT,
+    status       TEXT NOT NULL DEFAULT 'run'   -- run | closed | error
+);
+CREATE INDEX IF NOT EXISTS idx_sessions_created ON sessions(created_at);
 """
 
 
@@ -107,7 +124,38 @@ class Database:
         self._conn.row_factory = sqlite3.Row
         with self._lock:
             self._conn.executescript(SCHEMA)
+            self._migrate()
             self._conn.commit()
+
+    def _migrate(self):
+        """存量库升级（幂等）：resources 补 first_session_id 列；从
+        analytics_history 最早一条快照回填建档会话（INSERT 必写快照，其
+        session_id 即建档会话；comment 类型无快照，COALESCE 兜底保持空 =
+        归属未知）。回填与索引无条件执行：只补空值行，重复启动无副作用。
+        （索引不能放 SCHEMA——老库补列前建索引会报 no such column。）"""
+        cols = {r[1] for r in self._conn.execute("PRAGMA table_info(resources)").fetchall()}
+        if "first_session_id" not in cols:
+            self._conn.execute(
+                "ALTER TABLE resources ADD COLUMN first_session_id TEXT NOT NULL DEFAULT ''"
+            )
+        self._conn.execute(
+            "UPDATE resources SET first_session_id = COALESCE("
+            "(SELECT h.session_id FROM analytics_history h WHERE h.resource_pk = resources.pk "
+            " ORDER BY h.id ASC LIMIT 1), '') "
+            "WHERE first_session_id = ''"
+        )
+        self._conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_resources_1st_sess ON resources(first_session_id)"
+        )
+        # 老会话回填：action_runs 有痕迹但 sessions 表没行的（建表前的历史）——
+        # run 参数 / profile / 入口 URL 推不回来，留空；结束时间未知，状态记 closed
+        self._conn.execute(
+            "INSERT OR IGNORE INTO sessions (session_id, actor, profile, mode, url, run_params, created_at, closed_at, status) "
+            "SELECT session_id, MAX(actor), '', '', '', '{}', MIN(started_at), NULL, 'closed' "
+            "FROM action_runs GROUP BY session_id"
+        )
+        # 重启即全部失效：收口上次进程遗留的 run 状态行（error 是终态，不动）
+        self._conn.execute("UPDATE sessions SET status='closed' WHERE status='run'")
 
     @property
     def lock(self) -> threading.Lock:

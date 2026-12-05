@@ -1,14 +1,87 @@
-// 会话详情：轮询会话状态 + 执行 action（选 action / 参数表单 / 结果）+ 执行历史 + 关闭
+// 会话详情：轮询会话状态 + 执行 action（选 action / 参数表单 / 结果）+ 执行历史 + 产出数据 + 关闭
 import { useEffect, useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import { api, ApiError } from "../api/client";
 import { useApi, usePoll } from "../hooks/useApi";
-import { fmtDate, fmtTime, fmtUptime } from "../lib/format";
+import { fmtDate, fmtTime, fmtUptime, relTime } from "../lib/format";
+import { platformMeta } from "../lib/platforms";
+import { typeMeta } from "../lib/resourceTypes";
 import { Badge, ModeBadge, Empty, Loading, ErrorState, SessionId, copyText } from "../components/ui";
 import { RunsTable } from "../components/RunsTable";
 import { ParamForm, paramDefaults, buildParams, missingRequired, FormState } from "../components/ParamForm";
 import { useToast } from "../components/Toast";
 import { IconBack, IconPlay, IconRefresh } from "../components/icons";
+import type { Paged, ResourceSummary } from "../api/types";
+
+const firstLine = (s: string | null | undefined, cap = 120) => {
+  const line = (s || "").split("\n")[0].trim();
+  return line.length > cap ? line.slice(0, cap) + "…" : line;
+};
+
+/** 产出数据卡：该会话建档/触达的资源（session 归属查询落库数据，重启不丢） */
+function ProducedCard({ data, sid }: { data: Paged<ResourceSummary> | null; sid: string }) {
+  const nav = useNavigate();
+  const items = data?.items ?? [];
+  const created = items.filter(r => r.first_session_id === sid).length;
+  const rest = items.length - created;
+  const open = (pk: number) => nav(`/resources/${pk}`);
+  return (
+    <div className="card">
+      <div className="card-head">
+        <div>
+          <div className="card-title">产出数据{data && items.length > 0 ? ` · ${data.total} 条` : ""}</div>
+          <div className="card-hint">该会话建档或触达的资源 · 点击行进资源详情</div>
+        </div>
+        <div className="topbar-actions">
+          {data && created > 0 && <Badge tone="run">建档 {created}</Badge>}
+          {rest > 0 && <Badge tone="off">更新/触达 {rest}</Badge>}
+        </div>
+      </div>
+      <div style={{ padding: "12px 20px 16px" }}>
+        {!data ? <Loading />
+          : items.length === 0 ? <Empty>该会话没有产出数据（抓取失败或全部跳过）</Empty>
+          : (
+            <>
+              <div className="res-list">
+                {items.map(r => {
+                  const p = platformMeta(r.platform);
+                  const t = typeMeta(r.resource_type);
+                  return (
+                    <div className="res-row" key={r.pk} role="link" tabIndex={0}
+                         onClick={() => open(r.pk)}
+                         onKeyDown={e => { if (e.key === "Enter") open(r.pk); }}>
+                      <span className="pmark" title={p.label}
+                            style={{ width: 26, height: 26, borderRadius: 7, background: p.color, fontSize: 13 }}>
+                        {p.mark}
+                      </span>
+                      <div className="res-main">
+                        <div className="res-meta">
+                          <span className="badge ghost">{t.label}</span>
+                          {r.first_session_id === sid
+                            ? <span className="badge run" title="该会话首次建档入库">建档</span>
+                            : r.first_session_id
+                              ? <span className="badge off" title="建档于其他会话，该会话重新捕获更新">更新</span>
+                              : <span className="badge off" title="老数据无建档归属记录，该会话捕获过">触达</span>}
+                          {r.capture_count > 1 && <span>· 捕获 {r.capture_count} 次</span>}
+                        </div>
+                        <div className="res-content">{firstLine(r.content || r.description || r.id)}</div>
+                      </div>
+                      <div className="res-side">
+                        <div className="res-time">{relTime(r.first_seen_at)}</div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+              {data.total > items.length && (
+                <div className="card-hint" style={{ marginTop: 8 }}>共 {data.total} 条，仅显示最近 {items.length} 条</div>
+              )}
+            </>
+          )}
+      </div>
+    </div>
+  );
+}
 
 export function SessionDetail() {
   const { sid } = useParams();
@@ -28,6 +101,12 @@ export function SessionDetail() {
 
   const runs = useApi(
     () => (sid ? api.actionsLog({ session_id: sid, limit: 200 }) : Promise.resolve(null)),
+    [sid, sess.data?.actions_done.length],
+  );
+
+  // 产出数据：session 归属查询（建档 first_session_id / 触达 last_session_id），落库数据重启不丢
+  const produced = useApi(
+    () => (sid ? api.resources({ session: sid, sort: "last_seen", limit: 200 }) : Promise.resolve(null)),
     [sid, sess.data?.actions_done.length],
   );
 
@@ -82,8 +161,10 @@ export function SessionDetail() {
     return `curl -X POST http://127.0.0.1:7666/api/sessions/${sid}/actions/${actionName || "{action}"} \\\n  -H "Content-Type: application/json" \\\n  -d '${body}'`;
   };
 
-  // 会话不在内存（重启失效 / 从未存在）：action_runs 落库仍在 → 只读历史视图
-  if (gone) {
+  // 会话不在内存（已关闭 tombstone 410 / 重启失效 404 / 从未存在）：
+  // 统一只读历史视图——产出数据与执行历史都来自落库，不受会话内存影响
+  const hist = closed || gone;
+  if (hist) {
     const items = runs.data?.items ?? [];
     const actor = items[0]?.actor;
     const totalAdded = items.reduce((n, r) => n + (r.added ?? 0), 0);
@@ -96,41 +177,46 @@ export function SessionDetail() {
               <IconBack size={14} />会话
             </Link>
             {actor && <span className="mono" style={{ fontWeight: 650, fontSize: 14 }}>{actor}</span>}
-            <Badge tone="off">历史会话</Badge>
+            <Badge tone="off">{closed ? "已关闭" : "历史会话"}</Badge>
           </div>
           <div className="topbar-actions"><SessionId sid={sid!} /></div>
         </div>
 
         <div className="card" style={{ marginBottom: 14 }}>
           <Empty>
-            活跃会话已失效（服务器重启，会话不持久化）· 下方为落库的执行历史，采集的数据无损，可在「资源库」查看
+            {closed
+              ? "该会话已关闭（tombstone）· 下方为落库的产出数据与执行历史"
+              : "活跃会话已失效（服务器重启，会话不持久化）· 下方为落库的产出数据与执行历史"}
           </Empty>
         </div>
 
-        <div className="card">
-          <div className="card-head">
-            <div>
-              <div className="card-title">执行历史{items.length > 0 ? ` · ${items.length} 轮` : ""}</div>
-              <div className="card-hint">来自 action_runs（按 session_id 检索，只读）</div>
+        <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+          <ProducedCard data={produced.data} sid={sid!} />
+          <div className="card">
+            <div className="card-head">
+              <div>
+                <div className="card-title">执行历史{items.length > 0 ? ` · ${items.length} 轮` : ""}</div>
+                <div className="card-hint">来自 action_runs（按 session_id 检索，只读）</div>
+              </div>
+              <div className="topbar-actions">
+                <Badge tone="run">入库 +{totalAdded}</Badge>
+                {errCount > 0 && <Badge tone="off">{errCount} 次失败</Badge>}
+              </div>
             </div>
-            <div className="topbar-actions">
-              <Badge tone="run">入库 +{totalAdded}</Badge>
-              {errCount > 0 && <Badge tone="off">{errCount} 次失败</Badge>}
+            <div style={{ padding: "0 20px 16px" }}>
+              {runs.data
+                ? items.length > 0 ? <RunsTable runs={items} compact /> : <Empty>没有找到该会话的执行记录</Empty>
+                : <Loading />}
             </div>
-          </div>
-          <div style={{ padding: "0 20px 16px" }}>
-            {runs.data
-              ? items.length > 0 ? <RunsTable runs={items} compact /> : <Empty>没有找到该会话的执行记录</Empty>
-              : <Loading />}
           </div>
         </div>
       </div>
     );
   }
-  if (sess.error && !closed) {
+  if (sess.error) {
     return <div className="view-wrap fade-in" data-screen-label="会话详情"><div className="card"><ErrorState error={sess.error} onRetry={sess.reload} /></div></div>;
   }
-  if (!sess.data && !closed) return <div className="view-wrap fade-in" data-screen-label="会话详情"><Loading /></div>;
+  if (!sess.data) return <div className="view-wrap fade-in" data-screen-label="会话详情"><Loading /></div>;
 
   const s = sess.data;
 
@@ -144,27 +230,19 @@ export function SessionDetail() {
           {s && <>
             <span className="mono" style={{ fontWeight: 650, fontSize: 14 }}>{s.actor}</span>
             <ModeBadge mode={s.mode} />
-            {closed ? <Badge tone="off">已关闭</Badge> : <Badge tone="run" pulse>{s.status}</Badge>}
+            <Badge tone="run" pulse>{s.status}</Badge>
           </>}
-          {closed && <span className="badge off">已关闭（tombstone）</span>}
         </div>
         <div className="topbar-actions" style={{ display: "flex", alignItems: "center", gap: 8 }}>
           {s && <SessionId sid={s.session_id} />}
-          {s && !closed && <button className="btn" onClick={closeSession}>关闭会话</button>}
+          {s && <button className="btn" onClick={closeSession}>关闭会话</button>}
         </div>
       </div>
-
-      {closed && (
-        <div className="card" style={{ marginBottom: 14 }}>
-          <Empty>该会话已关闭（保留 tombstone，再访问返回 410）· 数据已落库，可在「资源库」查看</Empty>
-        </div>
-      )}
 
       {s && (
         <div className="detail-grid">
           <div style={{ display: "flex", flexDirection: "column", gap: 14, minWidth: 0 }}>
-            {!closed && (
-              <div className="card">
+            <div className="card">
                 <div className="card-head">
                   <div>
                     <div className="card-title">执行 action</div>
@@ -221,7 +299,6 @@ export function SessionDetail() {
                   ) : <Loading />}
                 </div>
               </div>
-            )}
 
             <div className="card">
               <div className="card-head">
@@ -238,6 +315,8 @@ export function SessionDetail() {
                 ) : <Loading />}
               </div>
             </div>
+
+            <ProducedCard data={produced.data} sid={sid!} />
           </div>
 
           <div className="rail">

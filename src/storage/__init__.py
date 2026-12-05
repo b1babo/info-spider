@@ -7,6 +7,7 @@ from src.models import Resource, DedupConfig
 from src.storage.database import Database
 from src.storage.resources import ResourceStorage
 from src.storage.action_log import ActionLog
+from src.storage.session_log import SessionLog
 
 logger = logging.getLogger(__name__)
 
@@ -18,6 +19,7 @@ class Storage:
         self.db = Database(db_path)
         self.resources = ResourceStorage(self.db, dedup)
         self.action_log = ActionLog(self.db)
+        self.session_log = SessionLog(self.db)
 
     async def save_resources(self, resources: list[Resource], session_id: str, actor: str,
                              parent_resource=None, relation: str | None = None) -> dict:

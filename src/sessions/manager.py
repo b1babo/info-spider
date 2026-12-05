@@ -1,7 +1,8 @@
 """
 SessionManager —— session 生命周期：
 run（校验 → 占 profile → 连接 → actor.init）→ invoke（业务 action）→ close（cleanup → 释放）。
-session 是内存指针，不持久化；保留最近关闭的 tombstone 用于返回 410。
+session 内存对象不持久化（重启即失效，tombstone 清空）；会话元数据落 sessions 表
+（run 建行 / close 收口），历史会话重启后仍可查（storage.session_log）。
 """
 import logging
 import time
@@ -81,6 +82,11 @@ class SessionManager:
                 raise RuntimeError(f"session init failed: {session.error}")
             session.actions_done.append("init")
             self._sessions[session_id] = session
+            await self.storage.session_log.record_open(
+                session_id=session_id, actor=actor_name, profile=profile_name,
+                mode=actor_mode, url=url or "", run_params=init_params or {},
+                created_at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            )
             logger.info(f"[{session_id}] Session started: {actor_name} @ {profile_name} url={url}")
             return session
         except Exception:
@@ -89,6 +95,19 @@ class SessionManager:
                 self.profiles.release(profile_name, session_id)
                 if session.status in ("created", "running"):
                     session.status = "error"
+                # init 失败的会话也留痕（0-action 会话，状态 error）
+                now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+                try:
+                    await self.storage.session_log.record_open(
+                        session_id=session_id, actor=actor_name, profile=profile_name,
+                        mode=actor_mode, url=url or "", run_params=init_params or {},
+                        created_at=now, status="error",
+                    )
+                    await self.storage.session_log.record_close(
+                        session_id=session_id, closed_at=now, status="error",
+                    )
+                except Exception as log_err:
+                    logger.warning(f"[{session_id}] session_log 记录失败: {log_err}")
             raise
 
     # ---------- invoke ----------
@@ -152,6 +171,11 @@ class SessionManager:
         session.status = "closed"
         self._sessions.pop(session_id, None)
         self._closed.append(session_id)
+        await self.storage.session_log.record_close(
+            session_id=session_id,
+            closed_at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            status="closed",
+        )
         return {"status": "closed", "session_id": session_id, "cleanup": cleanup_result}
 
     async def close_all(self):

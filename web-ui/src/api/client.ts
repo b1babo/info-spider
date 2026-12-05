@@ -82,6 +82,7 @@ export const api = {
     created_after?: string; created_before?: string;
     min_likes?: number; min_views?: number; min_captures?: number;
     has_comments?: boolean; has_outputs?: boolean;
+    session?: string;
     sort?: string; limit?: number; offset?: number;
   }) => request<Paged<ResourceSummary>>(`/api/resources${qs(params)}`),
   resource: (pk: number | string) => request<ResourceDetail>(`/api/resources/${pk}`),

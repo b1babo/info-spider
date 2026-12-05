@@ -58,7 +58,7 @@ DELETE /sessions/{sid}                      # （可选）强制丢弃，不保�
 ### 数据读取（给 Web UI / 导出）
 
 ```
-GET /resources?platform=&actor=&q=&sort=&limit=&offset=
+GET /resources?platform=&actor=&resource_type=&q=&author=&first_seen/created各after·before=&min_likes=&min_views=&min_captures=&has_comments=&has_outputs=&session=&sort=&limit=&offset=
 GET /resources/{rid}          # 含 analytics_history 增长历史
 GET /stats                    # 总览 KPI
 GET /actions-log?session=     # action 执行历史（原 task_runs → action_runs 表）

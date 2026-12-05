@@ -1,4 +1,4 @@
-// 会话列表：活跃会话（4s 轮询，可操作）+ 历史会话（action_runs 聚合，只读）；行点击进详情 /sessions/{sid}
+// 会话列表：活跃会话（4s 轮询，可操作）+ 历史会话（sessions 表落库行，只读）；行点击进详情 /sessions/{sid}
 import { useNavigate } from "react-router-dom";
 import { api } from "../api/client";
 import { useApi, usePoll } from "../hooks/useApi";
@@ -20,7 +20,7 @@ export function Sessions() {
       <div className="topbar">
         <div>
           <div className="topbar-title">会话</div>
-          <div className="topbar-sub">actor 的一次运行实例 = actor + profile + 初始化参数 · 活跃会话不持久化（重启即失效），历史记录落库无损</div>
+          <div className="topbar-sub">actor 的一次运行实例 = actor + profile + 初始化参数 · 活跃会话内存态（重启即失效），会话记录落库 sessions 表无损</div>
         </div>
         {page.data && (
           <div className="topbar-actions">
@@ -86,30 +86,40 @@ export function Sessions() {
               <table className="tbl">
                 <thead>
                   <tr>
-                    <th>Session</th><th>能力</th>
+                    <th>Session</th><th>能力</th><th>连接</th><th>状态</th>
                     <th style={{ textAlign: "right" }}>执行轮次</th>
                     <th style={{ textAlign: "right" }}>抓取</th>
                     <th style={{ textAlign: "right" }}>入库</th>
                     <th style={{ textAlign: "right" }}>失败</th>
-                    <th>首次运行</th><th>最近活动</th><th></th>
+                    <th>创建时间</th><th>最近活动</th><th></th>
                   </tr>
                 </thead>
                 <tbody>
-                  {historyItems.map(h => (
-                    <tr key={h.session_id} className="rowlink" onClick={() => nav(`/sessions/${h.session_id}`)}>
-                      <td onClick={e => e.stopPropagation()}><SessionId sid={h.session_id} /></td>
-                      <td><span className="mono" style={{ fontSize: 12, fontWeight: 600 }}>{h.actor}</span></td>
-                      <td className="num" style={{ textAlign: "right" }}>{h.run_count}</td>
-                      <td className="num" style={{ textAlign: "right" }}>{h.total_collected}</td>
-                      <td className="num" style={{ textAlign: "right", color: h.total_added > 0 ? "var(--green, var(--accent))" : undefined }}>+{h.total_added}</td>
-                      <td className="num" style={{ textAlign: "right", color: h.error_count > 0 ? "var(--red)" : undefined }}>
-                        {h.error_count > 0 ? h.error_count : "—"}
-                      </td>
-                      <td className="sub">{fmtDate(h.first_run_at)} {fmtTime(h.first_run_at)}</td>
-                      <td className="sub">{fmtDate(h.last_run_at)} {fmtTime(h.last_run_at)}</td>
-                      <td style={{ color: "var(--text-3)" }}><IconArrowRight size={14} /></td>
-                    </tr>
-                  ))}
+                  {historyItems.map(h => {
+                    const created = h.created_at;
+                    const lastActive = h.last_run_at || h.closed_at || h.created_at;
+                    return (
+                      <tr key={h.session_id} className="rowlink" onClick={() => nav(`/sessions/${h.session_id}`)}>
+                        <td onClick={e => e.stopPropagation()}><SessionId sid={h.session_id} /></td>
+                        <td><span className="mono" style={{ fontSize: 12, fontWeight: 600 }}>{h.actor}</span></td>
+                        <td className="sub mono">{h.profile || "—"}</td>
+                        <td>
+                          {h.status === "error" ? <Badge tone="err">错误</Badge>
+                            : h.status === "run" ? <Badge tone="run" pulse>运行中</Badge>
+                            : <Badge tone="off">已关闭</Badge>}
+                        </td>
+                        <td className="num" style={{ textAlign: "right" }}>{h.run_count}</td>
+                        <td className="num" style={{ textAlign: "right" }}>{h.total_collected}</td>
+                        <td className="num" style={{ textAlign: "right", color: h.total_added > 0 ? "var(--green, var(--accent))" : undefined }}>+{h.total_added}</td>
+                        <td className="num" style={{ textAlign: "right", color: h.error_count > 0 ? "var(--red)" : undefined }}>
+                          {h.error_count > 0 ? h.error_count : "—"}
+                        </td>
+                        <td className="sub">{created ? `${fmtDate(created)} ${fmtTime(created)}` : "—"}</td>
+                        <td className="sub">{lastActive ? `${fmtDate(lastActive)} ${fmtTime(lastActive)}` : "—"}</td>
+                        <td style={{ color: "var(--text-3)" }}><IconArrowRight size={14} /></td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>

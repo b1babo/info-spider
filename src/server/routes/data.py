@@ -28,6 +28,7 @@ async def query_resources(
     min_captures: Optional[int] = Query(None, ge=1, description="捕获次数门槛（重复抓取过的）"),
     has_comments: Optional[bool] = Query(None, description="只看有/无评论的资源"),
     has_outputs: Optional[bool] = Query(None, description="只看有/无产出的资源"),
+    session: Optional[str] = Query(None, description="会话 ID：该会话建档或触达的资源"),
     sort: str = Query("last_seen", pattern="^(last_seen|created|likes|views)$"),
     limit: int = Query(20, ge=1, le=200),
     offset: int = Query(0, ge=0),
@@ -40,6 +41,7 @@ async def query_resources(
         created_after=created_after, created_before=created_before,
         min_likes=min_likes, min_views=min_views, min_captures=min_captures,
         has_comments=has_comments, has_outputs=has_outputs,
+        session=session,
         limit=limit, offset=offset,
     )
 
@@ -183,5 +185,5 @@ async def sessions_history(
     offset: int = Query(0, ge=0),
     storage: Storage = Depends(get_storage),
 ):
-    """历史会话：action_runs 按 session_id 聚合（session 本身不持久化，重启后仍可查执行历史）"""
-    return await storage.action_log.history(limit=limit, offset=offset)
+    """历史会话：sessions 表实存行（run 建行/close 收口，重启不丢）+ action_runs 汇总统计"""
+    return await storage.session_log.history(limit=limit, offset=offset)

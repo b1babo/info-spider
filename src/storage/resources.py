@@ -259,8 +259,8 @@ class ResourceStorage:
             "author_name, author_display_name, author_url, "
             "resource_create_time, hashtags, output_ids, comment_ids, conditions, "
             "view_count, like_count, reply_count, share_count, bookmark_count, referenced_count, rank, "
-            "first_seen_at, last_seen_at, capture_count, last_session_id, last_actor, raw_json) "
-            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "first_seen_at, last_seen_at, capture_count, first_session_id, last_session_id, last_actor, raw_json) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (
                 r.id, platform, r.resource_type,
                 r.resource_url, url_norm, r.resource_content, r.description,
@@ -273,7 +273,7 @@ class ResourceStorage:
                 r.analytics.view_count, r.analytics.like_count, r.analytics.reply_count,
                 r.analytics.share_count, r.analytics.bookmark_count, r.analytics.referenced_count,
                 r.analytics.rank,
-                now, now, 1, session_id, actor,
+                now, now, 1, session_id, session_id, actor,
                 r.model_dump_json(),
             )
         )
@@ -420,6 +420,7 @@ class ResourceStorage:
             "first_seen_at": row["first_seen_at"],
             "last_seen_at": row["last_seen_at"],
             "capture_count": row["capture_count"],
+            "first_session_id": row["first_session_id"],
             "analytics": {
                 "views": row["view_count"], "likes": row["like_count"],
                 "replies": row["reply_count"], "shares": row["share_count"],
@@ -466,6 +467,7 @@ class ResourceStorage:
                     min_likes: Optional[int] = None, min_views: Optional[int] = None,
                     min_captures: Optional[int] = None,
                     has_comments: Optional[bool] = None, has_outputs: Optional[bool] = None,
+                    session: Optional[str] = None,
                     limit: int = 20, offset: int = 0) -> Dict[str, Any]:
         import asyncio
         return await asyncio.to_thread(
@@ -476,6 +478,7 @@ class ResourceStorage:
             created_after=created_after, created_before=created_before,
             min_likes=min_likes, min_views=min_views, min_captures=min_captures,
             has_comments=has_comments, has_outputs=has_outputs,
+            session=session,
             limit=limit, offset=offset,
         )
 
@@ -490,12 +493,16 @@ class ResourceStorage:
     def _query_sync(self, platform, actor, q, sort, resource_type, author,
                     first_seen_after, first_seen_before, created_after, created_before,
                     min_likes, min_views, min_captures, has_comments, has_outputs,
-                    limit, offset) -> Dict[str, Any]:
+                    session, limit, offset) -> Dict[str, Any]:
         where, args = [], []
         if platform:
             where.append("platform=?"); args.append(platform)
         if actor:
             where.append("last_actor=?"); args.append(actor)
+        if session:
+            # 会话归属：建档（first，INSERT 写入后不再变）或触达（last，每次覆盖）
+            where.append("(first_session_id=? OR last_session_id=?)")
+            args.extend([session, session])
         if resource_type:
             # 支持逗号分隔多选：resource_type=keyword,post → IN
             types = [t.strip() for t in resource_type.split(",") if t.strip()]

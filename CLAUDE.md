@@ -43,9 +43,10 @@ src/
 │   ├── session.py         # Session: 内存指针, page/api_client, save_resources
 │   └── manager.py         # SessionManager: run → invoke → close, tombstone(410)
 ├── storage/
-│   ├── database.py        # sqlite3 WAL + 线程锁, schema(resources/analytics_history/...)
+│   ├── database.py        # sqlite3 WAL + 线程锁, schema(resources/analytics_history/sessions/action_runs)
 │   ├── resources.py       # UPSERT + 全局去重 + 增长快照 + 查询
 │   ├── action_log.py      # action_runs 执行历史
+│   ├── session_log.py     # sessions 会话实体（run 建行 / close 收口，历史会话落库）
 │   └── __init__.py        # Storage facade / init_storage
 └── server/
     ├── app.py             # create_app + lifespan + run_server(uvicorn)
@@ -62,7 +63,7 @@ src/
 - `run(actor, profile, url, params)`：查 registry → 校验 mode 匹配 → 占用 profile（冲突 409）→ 建 Session + CDP 连接 → `actor.init()`。唯一兼容 profile 时可省略 profile 参数
 - `invoke(session_id, action, params)`：执行业务 action，写入 action_runs 日志
 - `close(session_id, force)`：`actor.cleanup()` → 关连接 → 释放 profile；关闭后保留 tombstone，再访问返回 410
-- session 不持久化：服务器重启即失效，数据无损（数据即存即落库）
+- session 内存对象不持久化：重启即失效（tombstone 清空），数据无损（数据即存即落库）；会话元数据落 `sessions` 表（run 建行 / close 收口 / init 失败记 error），历史会话重启后仍是实存行（`GET /api/sessions-history` = sessions LEFT JOIN action_runs 汇总）
 
 ### BaseActor (`src/actors/base.py`)
 
@@ -92,7 +93,7 @@ POST  /api/sessions/{sid}/close          DELETE /api/sessions/{sid}       # forc
 GET  /api/profiles        GET /api/profiles/{name}         POST /api/profiles/{name}/check
 POST /api/profiles        PUT /api/profiles/{name}         # 新增/编辑：文本化写回 config.yaml 并热加载
 GET /api/browser-exe      # 本机 msedge/chrome 完整路径（PATH → App Paths 注册表 → 常见安装位），UI 启动命令注释用
-GET  /api/resources       GET /api/resources/{pk}     # 条件：platform/actor/resource_type(逗号多选)/q(内容·描述·作者·标签·URL)/author/first_seen与created各自after·before(ISO日期)/min_likes/min_views/min_captures/has_comments/has_outputs
+GET  /api/resources       GET /api/resources/{pk}     # 条件：platform/actor/resource_type(逗号多选)/q(内容·描述·作者·标签·URL)/author/first_seen与created各自after·before(ISO日期)/min_likes/min_views/min_captures/has_comments/has_outputs/session(会话建档first_session_id或触达last_session_id)
 GET  /api/resources/{pk}/refetch     # 重抓方式解析：按 actor 的 refetch 声明匹配 (platform, resource_type) → {actor, mode, action, url, params}；无匹配/资源无URL → 404（UI 按钮置灰）；comment 行自动上溯父资源；只解析不建 session
 PUT  /api/resources/{pk}  # 编辑资源（目前支持 hashtags；空数组 = 清空）
 DELETE /api/resources/{pk}?cascade=   # 删 1 条或连同产出/评论闭包
@@ -100,6 +101,7 @@ GET  /api/stats           GET /api/stats/daily?days=30
 GET  /api/stats/composition   GET /api/stats/actors   GET /api/stats/growth?movers=10
 GET  /api/stats/lineage?limit=15      # 构成画像/能力健康度/Δ增长追踪/词谱系产出力
 GET  /api/stats/keywords?limit=60      # 关键词词云（英文单词+中文 bigram，停用词去噪）
+GET  /api/sessions-history?limit=50    # 历史会话（sessions 表 + action_runs 汇总，重启不丢）
 GET  /api/actions-log
 ```
 

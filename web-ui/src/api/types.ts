@@ -130,6 +130,8 @@ export interface ResourceSummary {
   first_seen_at: string;
   last_seen_at: string;
   capture_count: number;
+  /** 建档会话（INSERT 时写入，UPDATE 永不覆盖；老数据/评论行为空） */
+  first_session_id?: string;
   analytics: Analytics;
   /** 点赞快照序列（时间升序，最近 12 条）——列表行 sparkline 用，仅列表接口返回 */
   likes_history?: number[];
@@ -272,9 +274,17 @@ export interface ActionRun {
 export interface SessionHistoryItem {
   session_id: string;
   actor: string;
+  profile: string;
+  mode: string;
+  url: string;
+  run_params: Record<string, unknown>;
+  created_at: string; // ISO UTC
+  closed_at: string | null;
+  status: "run" | "closed" | "error";
+  // 以下来自 action_runs 汇总（0-action 会话为 0 / null）
   run_count: number;
-  first_run_at: string; // ISO UTC
-  last_run_at: string; // ISO UTC
+  first_run_at: string | null;
+  last_run_at: string | null;
   total_collected: number;
   total_added: number;
   total_skipped: number;
