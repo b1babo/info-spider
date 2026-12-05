@@ -433,6 +433,31 @@ class ResourceStorage:
         by_pk = {r["pk"]: r for r in rows}
         return [self._row_to_summary(by_pk[pk]) for pk in pks if pk in by_pk]
 
+    def _mark_replies(self, cur, summaries: List[Dict[str, Any]]) -> None:
+        """给推文类摘要补 is_reply 标记（raw_json 的 resource_links 含 reply_to 溯源）。
+
+        仅详情端点调用：X 回复本体是 tweet 挂 output_ids（关系①），UI 据此把
+        "产出"里的回复单独渲染成"回复"区块，不必为它改类型或挪 comment_ids。
+        """
+        for s in summaries:
+            if s.get("resource_type") != "tweet":
+                continue
+            r = cur.execute("SELECT raw_json FROM resources WHERE pk=?", (s["pk"],)).fetchone()
+            if not r:
+                continue
+            try:
+                links = json.loads(r["raw_json"]).get("resource_links", [])
+            except Exception:
+                continue
+            reply_to = next(
+                (l.get("url") for l in links
+                 if isinstance(l, dict) and l.get("type") == "reply_to" and l.get("url")),
+                None,
+            )
+            if reply_to:
+                s["is_reply"] = True
+                s["reply_to"] = reply_to
+
     def _parent_pks(self, cur, pk: int) -> List[int]:
         """反查一跳：谁的 output_ids / comment_ids 里含有我"""
         try:
@@ -588,6 +613,7 @@ class ResourceStorage:
             comment_ids = json.loads(row["comment_ids"] or "[]")
             parent_pks = self._parent_pks(cur, pk)
             outputs = self._summaries_by_pks(cur, output_ids)
+            self._mark_replies(cur, outputs)
             comments = self._summaries_by_pks(cur, comment_ids)
             parents = self._summaries_by_pks(cur, parent_pks)
             cur.close()

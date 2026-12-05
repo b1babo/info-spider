@@ -64,8 +64,8 @@ class TwitterTweetActor(BaseActor):
                 "params": [
                     {"name": "tweet_url", "type": "string", "required": False,
                      "description": "推文URL（缺省用 run 时传入的），如 https://x.com/Kristof_Poland/status/2075539011502817493"},
-                    {"name": "extract_replies", "type": "boolean", "required": False, "default": False,
-                     "description": "是否提取回复"},
+                    {"name": "extract_replies", "type": "boolean", "required": False, "default": True,
+                     "description": "是否提取回复（默认开启，与 reddit_post_actor 的 visit 保持一致）"},
                     {"name": "max_replies", "type": "integer", "required": False, "default": 20,
                      "description": "最大回复数量"}
                 ]
@@ -110,6 +110,7 @@ class TwitterTweetActor(BaseActor):
         self.current_tweet_url = ""  # run 时由 init 从参数写入
         self.resources: List[Resource] = []
         self.reply_resources: List[Resource] = []  # 回复推文（visit 时以主推文为父入库）
+        self._reply_payloads: List[dict] = []  # visit 期间收集的 TweetDetail 原始响应
         self.detected_type: Optional[str] = None  # 'tweet' 或 'article'
 
     async def init(self, session, params: Dict[str, Any]) -> Dict[str, Any]:
@@ -133,7 +134,7 @@ class TwitterTweetActor(BaseActor):
     async def action_visit(self, session, action_params: Dict[str, Any]) -> Dict[str, Any]:
         """访问单条推文URL并自动判断类型"""
         tweet_url = (action_params.get('tweet_url') or self.current_tweet_url or "").strip()
-        extract_replies = action_params.get('extract_replies', False)
+        extract_replies = action_params.get('extract_replies', True)
         max_replies = action_params.get('max_replies', 20)
 
         if not tweet_url:
@@ -143,6 +144,22 @@ class TwitterTweetActor(BaseActor):
             }
 
         logger.info(f"[TwitterTweetActor] Visiting: {tweet_url}")
+
+        # 回复数据收集器：必须在 goto 前注册 —— TweetDetail 首屏响应在导航期间就返回，
+        # 事后注册会错过（与 twitter_user/search actor 同一教训）
+        self._reply_payloads = []
+
+        async def collect_reply_payload(response: Response):
+            if "TweetDetail" not in response.url:
+                return
+            if "application/json" not in response.headers.get("content-type", ""):
+                return
+            try:
+                self._reply_payloads.append(await response.json())
+            except Exception:
+                pass
+
+        session.page.on("response", collect_reply_payload)
 
         try:
             # 重置状态
@@ -189,6 +206,11 @@ class TwitterTweetActor(BaseActor):
                 "message": str(e),
                 "url": tweet_url
             }
+        finally:
+            try:
+                session.page.remove_listener("response", collect_reply_payload)
+            except Exception:
+                pass
 
     def _setup_type_detection(self, session):
         """设置类型检测响应拦截器"""
@@ -238,6 +260,9 @@ class TwitterTweetActor(BaseActor):
 
             if tweet_data:
                 self.resources.append(tweet_data)
+
+                # 推文本体若是回复（in_reply_to_*），补 reply_to 溯源链接指向上文推文
+                await self._attach_reply_to_link(tweet_data)
 
                 # 提取回复（真正入库：type=tweet，pk 进主推文 output_ids）
                 replies: List[Resource] = []
@@ -734,69 +759,164 @@ class TwitterTweetActor(BaseActor):
             logger.error(f"[TwitterTweetActor] Error extracting article from page: {e}")
             return None
 
-    async def _extract_replies_from_page(self, session, max_replies: int) -> List[Resource]:
-        """从页面提取回复推文，转为完整 tweet 资源（进主推文的 output_ids）"""
-        reply_resources: List[Resource] = []
-        seen_ids = set()
+    # ===== 回复提取（TweetDetail GraphQL · 语义过滤） =====
 
-        try:
-            # 滚动加载更多回复
-            for _ in range(2):
-                await HumanUtils.smart_scroll(session.page, 1, 1)
-                await asyncio.sleep(1)
+    def _collect_detail_tweets(self, payloads: List[dict]) -> List[dict]:
+        """从 TweetDetail payloads 按出现顺序抽出全部推文 result dict。
 
-            reply_elements = await session.page.query_selector_all('[data-testid="tweet"]')
-
-            # 跳过第一条（那是原推文）
-            for elem in reply_elements[1:max_replies + 1]:
-                try:
-                    data = await elem.evaluate("""el => {
-                      const txt = (sel) => { const n = el.querySelector(sel); return n ? n.innerText.trim() : ''; };
-                      const t = el.querySelector('time');
-                      const a = t ? t.closest('a') : null;
-                      const authorA = el.querySelector('[data-testid="User-Name"] a[href]');
-                      return {
-                        url: a ? a.href : '',
-                        time: t ? t.getAttribute('datetime') : '',
-                        content: txt('[data-testid="tweetText"]'),
-                        author_href: authorA ? authorA.getAttribute('href') : '',
-                        author_display: txt('[data-testid="User-Name"] span span'),
-                        reply: txt('[data-testid="reply"] span'),
-                        retweet: txt('[data-testid="retweet"] span'),
-                        like: txt('[data-testid="like"] span')
-                      };
-                    }""")
-                except Exception:
+        含楼中楼；tweetdetailrelatedtweets 推荐模块与伪装会话线程的推广注入
+        也在其中，由调用方的 reply_to 链式过滤排除。
+        """
+        results: List[dict] = []
+        for data in payloads:
+            instructions = jmespath.search(
+                'data.threaded_conversation_with_injections_v2.instructions', data) or []
+            for ins in instructions:
+                if ins.get('type') != 'TimelineAddEntries':
                     continue
+                for entry in ins.get('entries', []):
+                    content = entry.get('content', {})
+                    # 模块条目（conversationthread 会话线程 / relatedtweets 推荐等）：
+                    # item 有 {"entryId", "item": {"itemContent": …}} 包裹层
+                    for it in content.get('items', []) or []:
+                        ic = (it.get('item') or {}).get('itemContent') or it.get('itemContent') or {}
+                        if ic.get('promotedMetadata'):
+                            continue  # 推广注入（伪装成会话线程的广告，无 reply_to 语义）
+                        tr = ic.get('tweet_results', {}).get('result')
+                        if not isinstance(tr, dict):
+                            continue  # tombstone（已删除占位）等
+                        if tr.get('__typename') == 'TweetWithVisibilityResults':
+                            tr = tr.get('tweet') or {}
+                        if tr.get('rest_id'):
+                            results.append(tr)
+                    # 直挂推文（焦点推文的 tweet-* 条目）
+                    ic = content.get('itemContent')
+                    if isinstance(ic, dict):
+                        tr = ic.get('tweet_results', {}).get('result')
+                        if isinstance(tr, dict) and tr.get('rest_id'):
+                            results.append(tr)
+        return results
 
-                if not data or not data.get("url"):
-                    continue  # 无永久链接（广告/推荐卡）跳过
-                reply_id = data["url"].rstrip('/').split('/')[-1]
-                if reply_id in seen_ids:
-                    continue
-                seen_ids.add(reply_id)
+    def _build_tweet_resource(self, tr: dict) -> Resource:
+        """从 tweet_results.result 构建完整 tweet 资源（与 twitter_user/search 同构：
+        note_tweet 长文优先、媒体/外链/hashtags 全量；是回复则带 reply_to 溯源链接）"""
+        tweet_id = tr.get('rest_id', '')
+        user_result = tr.get('core', {}).get('user_results', {}).get('result', {})
+        user_core = user_result.get('core', {})
+        screen_name = user_core.get('screen_name', '')
+        legacy = tr.get('legacy', {})
+        views = tr.get('views', {})
 
-                reply_resources.append(Resource(
-                    id=reply_id,
-                    resource_type="tweet",
-                    resource_url=data["url"],
-                    resource_content=(data.get("content") or "")[:1000],
-                    resource_author_name=(data.get("author_href") or "").lstrip('/').lstrip('@'),
-                    resource_author_display_name=data.get("author_display", ""),
-                    resource_author_url=f"https://x.com{data['author_href']}" if data.get("author_href") else "",
-                    resource_platform="X/Twitter",
-                    resource_create_time=data.get("time", ""),
-                    analytics=Analytics(
-                        reply_count=_parse_metric(data.get("reply")),
-                        share_count=_parse_metric(data.get("retweet")),
-                        like_count=_parse_metric(data.get("like")),
-                    ),
+        analytics = Analytics(
+            view_count=int(views.get("count", "0") or 0),
+            like_count=legacy.get("favorite_count", 0),
+            reply_count=legacy.get("reply_count", 0),
+            share_count=legacy.get("retweet_count", 0),
+            bookmark_count=legacy.get("bookmark_count", 0),
+            referenced_count=legacy.get("quote_count", 0),
+        )
+
+        links: List[ResourceLink] = []
+        for media_item in legacy.get('extended_entities', {}).get('media', []):
+            murl = media_item.get('media_url_https', '')
+            if media_item.get('type') == 'video':
+                variants = [v for v in media_item.get('video_info', {}).get('variants', [])
+                            if v.get('content_type') == 'video/mp4']
+                if variants:
+                    murl = max(variants, key=lambda x: x.get('bitrate', 0))['url']
+            links.append(ResourceLink(
+                type="video" if media_item.get('type') == 'video' else "image", url=murl))
+        for url_entity in legacy.get('entities', {}).get('urls', []):
+            links.append(ResourceLink(
+                type="link", url=url_entity.get('url', ''),
+                expanded_url=url_entity.get('expanded_url', '')))
+
+        hashtags = [ht.get('text', '') for ht in legacy.get('entities', {}).get('hashtags', [])]
+
+        note_tweet = tr.get('note_tweet', {}).get('note_tweet_results', {}).get('result', {})
+        content = note_tweet.get('text', '') or legacy.get('full_text', '')
+
+        resource = Resource(
+            id=tweet_id,
+            resource_type="tweet",
+            resource_url=f"https://x.com/{screen_name}/status/{tweet_id}",
+            resource_content=content[:1000],
+            resource_platform="X/Twitter",
+            resource_author_name=screen_name,
+            resource_author_display_name=user_core.get('name', ''),
+            resource_author_url=f"https://x.com/{screen_name}" if screen_name else "",
+            resource_create_time=legacy.get("created_at", ""),
+            analytics=analytics,
+            resource_links=links,
+            hashtags=hashtags,
+        )
+
+        # 回复溯源：reply_to 链接指向被回复的推文（推荐/推广推文没有此字段）
+        parent_id = legacy.get('in_reply_to_status_id_str')
+        if parent_id:
+            parent_screen = legacy.get('in_reply_to_screen_name', '')
+            resource.resource_links.append(ResourceLink(
+                type="reply_to",
+                url=f"https://x.com/{parent_screen}/status/{parent_id}",
+                author=parent_screen,
+            ))
+        return resource
+
+    async def _attach_reply_to_link(self, resource: Resource):
+        """焦点推文本体若是回复，从 payload 补 reply_to 溯源链接（DOM 提取拿不到该字段）"""
+        # 宽限等待：TweetDetail 可能晚于 goto 返回
+        for _ in range(8):
+            if self._reply_payloads:
+                break
+            await asyncio.sleep(0.5)
+        for tr in self._collect_detail_tweets(self._reply_payloads):
+            if tr.get('rest_id') != resource.id:
+                continue
+            legacy = tr.get('legacy', {})
+            parent_id = legacy.get('in_reply_to_status_id_str')
+            if parent_id and not any(l.type == "reply_to" for l in resource.resource_links):
+                parent_screen = legacy.get('in_reply_to_screen_name', '')
+                resource.resource_links.append(ResourceLink(
+                    type="reply_to",
+                    url=f"https://x.com/{parent_screen}/status/{parent_id}",
+                    author=parent_screen,
                 ))
+            break
 
-        except Exception as e:
-            logger.error(f"[TwitterTweetActor] Error extracting replies: {e}")
+    async def _extract_replies_from_page(self, session, max_replies: int) -> List[Resource]:
+        """从 TweetDetail GraphQL 响应提取回复推文（以焦点推文为父入库）。
 
-        return reply_resources
+        语义级过滤（根治 DOM 时代"发现更多"推荐与推广混入的问题）：
+        只收 reply_to 指向焦点推文或已收回复的推文（楼中楼按出现顺序渐进放行）——
+        推荐模块 tweetdetailrelatedtweets / 推广注入 reply_to 为空自然排除；
+        焦点推文的上文会话链（其 reply_to 指向链外）同样排除。
+        """
+        focal_id = (self.current_tweet_url or "").rstrip('/').split('/')[-1].split('?')[0]
+
+        # 滚动触发 TweetDetail 分页响应（首屏 payload 已在 visit 的 goto 期间收集）
+        for _ in range(2):
+            await HumanUtils.smart_scroll(session.page, 1, 1)
+            await asyncio.sleep(1)
+
+        # 宽限期：最后一个大响应体解析可能晚于滚动结束（同 twitter_user 的处理）
+        for _ in range(8):
+            if self._reply_payloads:
+                await asyncio.sleep(0.5)
+                break
+            await asyncio.sleep(0.5)
+
+        replies: List[Resource] = []
+        accepted = {focal_id}
+        for tr in self._collect_detail_tweets(self._reply_payloads):
+            rid = tr.get('rest_id')
+            parent = tr.get('legacy', {}).get('in_reply_to_status_id_str', '')
+            if rid in accepted or parent not in accepted:
+                continue
+            accepted.add(rid)
+            replies.append(self._build_tweet_resource(tr))
+            if len(replies) >= max_replies:
+                break
+        return replies
 
     # ===== 生命周期 =====
 

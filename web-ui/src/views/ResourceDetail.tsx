@@ -225,8 +225,26 @@ export function ResourceDetail() {
             {(r.outputs?.length ?? 0) > 0 && (
               <div className="lineage-block">
                 <div className="lineage-title">↓ 产出（output_ids）</div>
-                {r.outputs.map(or => <LineageRow key={or.pk} r={or} />)}
+                {/* X 回复本体是 tweet 挂 output_ids（关系①），拆出来单独按"回复"渲染 */}
+                {r.outputs!.filter(or => !or.is_reply).map(or => <LineageRow key={or.pk} r={or} />)}
+                {(r.outputs!.filter(or => !or.is_reply).length === 0) &&
+                  <div className="card-hint">产出均为回复，见下方回复区块</div>}
                 {(r.outputs?.length ?? 0) >= 50 && <div className="card-hint">仅显示前 50 条</div>}
+              </div>
+            )}
+            {(r.outputs ?? []).some(or => or.is_reply) && (
+              <div className="lineage-block">
+                <div className="lineage-title">↩ 回复（推文回复，挂 output_ids）</div>
+                {r.outputs!.filter(or => or.is_reply).map(c => (
+                  <Link to={`/resources/${c.pk}`} key={c.pk} className="comment lineage-comment">
+                    <div className="comment-head">
+                      <span className="comment-author">{c.author?.display_name || c.author?.name || "匿名"}</span>
+                      {(c.analytics?.likes ?? 0) > 0 && <span className="sub" style={{ display: "inline-flex", alignItems: "center", gap: 3 }}><IconHeart size={11} />{fmtNum(c.analytics.likes)}</span>}
+                      {c.created && <span className="comment-time">{fmtDate(c.created)}</span>}
+                    </div>
+                    <div className="comment-body">{c.content}</div>
+                  </Link>
+                ))}
               </div>
             )}
             {(r.parents?.length ?? 0) === 0 && (r.outputs?.length ?? 0) === 0 && (
