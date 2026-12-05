@@ -145,7 +145,7 @@ Info-Spider 的 Twitter 数据抓取功能经过重构，现在提供了清晰�
 **特性**:
 - 自动判断 URL 是推文还是文章
 - 支持回复提取（`extract_replies` 默认开启）：拦截 TweetDetail GraphQL 响应 + reply_to 链式过滤——只收 reply_to 指向主推文或已收回复的推文（楼中楼），"发现更多"推荐模块与推广注入自动排除
-- 回复以完整 tweet 资源入库（note_tweet 长文/精确计数/全量媒体与 hashtags），挂主推文 output_ids，并带 reply_to 溯源链接指向上文推文
+- 回复以完整 tweet 资源入库（note_tweet 长文/精确计数/全量媒体与 hashtags），声明对话关系挂主推文 comment_ids，并带 reply_to 溯源链接指向上文推文
 - 无需预先配置 URL，完全通过参数传入
 
 ## Actions 参数说明

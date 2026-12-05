@@ -43,7 +43,7 @@ class TwitterTweetActor(BaseActor):
     actor_description = (
         "Twitter/X 单条推文操作Actor，自动判断推文或文章类型 · "
         "入口即推文 status 页 https://x.com/<user>/status/<id> · "
-        "visit 默认连回复一起抓取：回复是 tweet 资源挂主推文 output_ids，"
+        "visit 默认连回复一起抓取：回复是对话类子节点挂主推文 comment_ids（行仍是 tweet 类型），"
         "带 reply_to 溯源链接（推荐/推广推文自动排除）"
     )
     mode = "browser"
@@ -268,7 +268,7 @@ class TwitterTweetActor(BaseActor):
                 # 推文本体若是回复（in_reply_to_*），补 reply_to 溯源链接指向上文推文
                 await self._attach_reply_to_link(tweet_data)
 
-                # 提取回复（真正入库：type=tweet，pk 进主推文 output_ids）
+                # 提取回复（真正入库：type=tweet，pk 声明对话关系进主推文 comment_ids）
                 replies: List[Resource] = []
                 if extract_replies:
                     replies = await self._extract_replies_from_page(session, max_replies)
@@ -944,12 +944,14 @@ class TwitterTweetActor(BaseActor):
     # ===== 生命周期 =====
 
     async def _persist(self, session) -> Optional[Dict[str, Any]]:
-        """落库：有回复时主推文建档为父，回复推文进其 output_ids"""
+        """落库：有回复时主推文建档为父，回复推文声明对话关系进其 comment_ids
+        （回复是对话不是派生产出；行仍是 tweet 类型，全局身份/去重不变）"""
         reply_res = self.reply_resources
         if not self.resources and not reply_res:
             return None
         if reply_res and self.resources:
-            return await session.save_resources(reply_res, parent_resource=self.resources[0])
+            return await session.save_resources(reply_res, parent_resource=self.resources[0],
+                                                relation="comment")
         if reply_res:
             return await session.save_resources(reply_res)
         return await session.save_resources(self.resources)

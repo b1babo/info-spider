@@ -16,8 +16,8 @@
 
 | 关系 | 承载字段 | 方向 |
 |---|---|---|
-| ① 输入→输出（词生词、查询→结果、页→章节、推文→回复、评论→楼中楼） | `output_ids`（JSON 数组） | 父 → 子（正向） |
-| ② 资源→评论 | `comment_ids`（JSON 数组） | 帖 → 评论（正向） |
+| ① 输入→输出（词生词、查询→结果、页→章节、评论→楼中楼） | `output_ids`（JSON 数组） | 父 → 子（正向） |
+| ② 资源→对话类子节点（评论 + X 推文回复） | `comment_ids`（JSON 数组） | 帖/推文 → 评论/回复（正向） |
 
 - 多对多是自然的：同一建议词被两个种子扩展出来 → 两个父的 `output_ids` 都含它，资源本体只有一行（id 去重）
 - 反向查询（"谁产出我"）：`json_each(output_ids)` 扫描即可；将来成为高频查询再加生成列 + 索引，现在不做
@@ -98,8 +98,8 @@ view_count  like_count  reply_count  share_count  bookmark_count  referenced_cou
 
 | 列 | 类型 | 说明 |
 |---|---|---|
-| `output_ids` | TEXT(JSON) | 关系①：本资源产出过的资源 **pk** 数组（建议词、搜索结果、章节、回复、楼中楼…） |
-| `comment_ids` | TEXT(JSON) | 关系②：评论资源的 pk 数组；评论数 = 数组长度（不设 count 列） |
+| `output_ids` | TEXT(JSON) | 关系①：本资源产出过的资源 **pk** 数组（建议词、搜索结果、章节、楼中楼…） |
+| `comment_ids` | TEXT(JSON) | 关系②：对话类子节点的 pk 数组（评论 + X 回复；X 回复行仍是 tweet 类型，采集时 `save_resources(relation="comment")` 显式声明）；数组长度 = 评论/回复数（不设 count 列） |
 | `conditions` | TEXT(JSON) | 生我时的搜索条件，如 `{"time_range":"today 12-m","geo":"US","language":"zh-CN"}`；多数资源为空 |
 
 ~~platform_name~~ 已砍（UI 由 slug 映射显示名）；~~capture_pk / parent_pk / comment_count~~ 未采用。
@@ -135,7 +135,7 @@ view_count  like_count  reply_count  share_count  bookmark_count  referenced_cou
 2. 产出行逐条 upsert（先评论后主体，或先主体后评论均可，关键是拿全 pk）
    - 评论行：resource_type=comment，正常带作者/指标/内容
    - 楼中楼：父评论的 output_ids 追加子评论 pk
-3. 父资源 output_ids 追加产出 pk（已含则跳过）；comment_ids 追加评论 pk
+3. 父资源关系数组追加子项 pk（已含则跳过）：缺省按子项类型路由（comment→comment_ids，其余→output_ids）；采集方可用 `relation="comment"` 显式声明对话关系（X 回复本体是 tweet，由此挂 comment_ids）
 4. 重复抓取：子行 UPDATE（capture_count+1 + 指标快照），父数组不重复追加
 ```
 

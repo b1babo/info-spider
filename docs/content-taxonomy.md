@@ -29,8 +29,8 @@
 
 | 关系 | 字段 | 内容 |
 |---|---|---|
-| ① 输入→输出 | `output_ids`（JSON pk 数组） | 种子词→建议词；查询词→搜索结果/相关词/PAA/购物建议；page→章节；主推文→回复推文；评论→楼中楼；趋势词→keyword_trend+相关查询词 |
-| ② 资源→评论 | `comment_ids`（JSON pk 数组） | post→评论树、product→评论（评论本身也是行，树形靠评论自身 output_ids） |
+| ① 输入→输出 | `output_ids`（JSON pk 数组） | 种子词→建议词；查询词→搜索结果/相关词/PAA/购物建议；page→章节；评论→楼中楼；趋势词→keyword_trend+相关查询词 |
+| ② 资源→对话类子节点 | `comment_ids`（JSON pk 数组） | post→评论树、product→评论、主推文→回复推文（评论/回复本身也是行；reddit 楼中楼树形靠评论自身 output_ids；X 回复行仍是 tweet 类型，`save_resources(relation="comment")` 显式声明对话关系） |
 
 - **词谱系跨平台串联**：`keyword_id(词)` = `kw_<md5(词)[:16]>`，suggest 建议词、google/bing 的查询词与相关搜索词、trends 输入词、hackernews 搜索词、arxiv 检索词命中同一行。例：suggest 先建「claude code」，随后 google_search 用它作查询词 → 同一行 capture_count+1，其 output_ids 同时挂建议词和搜索结果；arxiv 用同一词搜文献 → 论文也挂进同一词条下。
 - **输入不建档**的情形：用户主页、版块页、榜单页（输入只是导航地址，作者/来源信息在行的 author/hashtags/URL 里）；此时产出的父数组为空。
@@ -103,7 +103,7 @@ run 时必填 query（入口 URL 由 actor 固定构建，不对外暴露；引�
 
 | action | 输入建档 | 产出 |
 |---|---|---|
-| `visit` | ✅ 主推文（tweet/article） | 回复 tweet ×N（`extract_replies` 默认开启；TweetDetail 拦截 + reply_to 链式过滤——只收 reply_to 指向主推文或已收回复的推文（楼中楼），"发现更多"推荐模块与推广注入排除；回复挂主推文 output_ids（关系①）且带 reply_to 溯源链接；action 返回值只带前 5 条预览） |
+| `visit` | ✅ 主推文（tweet/article） | 回复 tweet ×N（`extract_replies` 默认开启；TweetDetail 拦截 + reply_to 链式过滤——只收 reply_to 指向主推文或已收回复的推文（楼中楼），"发现更多"推荐模块与推广注入排除；回复声明对话关系挂主推文 comment_ids（关系②，行仍是 tweet 类型）且带 reply_to 溯源链接；action 返回值只带前 5 条预览） |
 
 ### 10/11. reddit_community_actor 与 reddit_post_actor `[browser]`（community run 必填 subreddit；post run 必填 post_url，visit 可零参数）
 

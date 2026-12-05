@@ -122,9 +122,8 @@ export interface ResourceSummary {
   analytics: Analytics;
   /** 点赞快照序列（时间升序，最近 12 条）——列表行 sparkline 用，仅列表接口返回 */
   likes_history?: number[];
-  /** X 回复标记（本体是 tweet 挂 output_ids，仅详情端点对产出的摘要返回） */
-  is_reply?: boolean;
-  reply_to?: string | null;
+  /** 父关系来源（仅详情端点 parents 返回）：output=派生产出，comment=对话类（被回复推文/所属帖子） */
+  via?: "output" | "comment";
 }
 
 export interface AnalyticsSnapshot {

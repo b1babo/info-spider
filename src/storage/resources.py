@@ -132,11 +132,12 @@ class ResourceStorage:
         )
 
     def _upsert_sync(self, resources: List[Resource], session_id: str, actor: str,
-                     parent_resource=None) -> Dict[str, Any]:
+                     parent_resource=None, relation: Optional[str] = None) -> Dict[str, Any]:
         """写入编排（docs/schema-design.md 第六节）：
         1. 输入建档（若采集的输入是"内容"）：先 upsert 父资源 → 得父 pk（可多个，如 compare_keywords）
         2. 产出行逐条 upsert（嵌套评论在 _upsert_one 内递归展开）
-        3. 每个父资源的 output_ids 追加全部产出 pk（已含则跳过）"""
+        3. 每个父资源的关系数组追加全部子项 pk（已含则跳过）；
+           relation="comment" 显式声明对话关系（X 回复），缺省按子项类型路由"""
         now = utc_now_iso()
         skipped = 0
         parents: List[Resource] = []
@@ -159,8 +160,9 @@ class ResourceStorage:
                 for r in resources:
                     child_pks.append(self._upsert_one(cur, r, session_id, actor, now, counts))
 
+                related_col = "comment_ids" if relation == "comment" else "output_ids"
                 for parent_pk in parent_pks:
-                    self._append_ids(cur, parent_pk, "output_ids",
+                    self._append_ids(cur, parent_pk, related_col,
                                      [p for p in child_pks if p != parent_pk])
 
                 added, updated = counts["added"], counts["updated"]
@@ -283,16 +285,20 @@ class ResourceStorage:
         return pk
 
     async def save_resources(self, resources: List[Resource], session_id: str, actor: str,
-                             parent_resource=None) -> Dict[str, Any]:
+                             parent_resource=None, relation: Optional[str] = None) -> Dict[str, Any]:
         """落库入口（即存即落库：actor 每次 extract 后调用）。
 
         parent_resource：本次采集的输入建档（keyword/page/主推文），单父或父列表——
-        先落库，产出 pk 追加进其 output_ids（词谱系/查询谱系由此串联）。"""
+        先落库，产出 pk 追加进其关系数组（词谱系/查询谱系由此串联）。
+
+        relation：子项与父的关系显式声明，缺省按子项类型自动路由
+        （comment → comment_ids，其他 → output_ids）。"comment" = 对话类子节点
+        （X 回复本体是 tweet 但属对话，挂 comment_ids 而非 output_ids）。"""
         import asyncio
         if not resources and parent_resource is None:
             return {"total": 0, "added": 0, "updated": 0, "skipped": 0}
         return await asyncio.to_thread(
-            self._upsert_sync, resources, session_id, actor, parent_resource
+            self._upsert_sync, resources, session_id, actor, parent_resource, relation
         )
 
     # ---------- 删除 ----------
@@ -433,42 +439,20 @@ class ResourceStorage:
         by_pk = {r["pk"]: r for r in rows}
         return [self._row_to_summary(by_pk[pk]) for pk in pks if pk in by_pk]
 
-    def _mark_replies(self, cur, summaries: List[Dict[str, Any]]) -> None:
-        """给推文类摘要补 is_reply 标记（raw_json 的 resource_links 含 reply_to 溯源）。
+    def _parent_pks(self, cur, pk: int) -> List[Dict[str, Any]]:
+        """反查一跳：谁的 output_ids / comment_ids 里含有我。
 
-        仅详情端点调用：X 回复本体是 tweet 挂 output_ids（关系①），UI 据此把
-        "产出"里的回复单独渲染成"回复"区块，不必为它改类型或挪 comment_ids。
-        """
-        for s in summaries:
-            if s.get("resource_type") != "tweet":
-                continue
-            r = cur.execute("SELECT raw_json FROM resources WHERE pk=?", (s["pk"],)).fetchone()
-            if not r:
-                continue
-            try:
-                links = json.loads(r["raw_json"]).get("resource_links", [])
-            except Exception:
-                continue
-            reply_to = next(
-                (l.get("url") for l in links
-                 if isinstance(l, dict) and l.get("type") == "reply_to" and l.get("url")),
-                None,
-            )
-            if reply_to:
-                s["is_reply"] = True
-                s["reply_to"] = reply_to
-
-    def _parent_pks(self, cur, pk: int) -> List[int]:
-        """反查一跳：谁的 output_ids / comment_ids 里含有我"""
+        返回 [{"pk": …, "via": "output"|"comment"}]——via 标记关系来源
+        （output=派生产出、comment=对话类），UI 据此给父块起正确标题
+        （"由以下资源产出" vs "被回复的推文/所属帖子"）。"""
         try:
             rows = cur.execute(
-                "SELECT pk FROM resources WHERE pk IN "
-                "(SELECT r.pk FROM resources r, json_each(r.output_ids) je WHERE je.value=? "
+                "SELECT r.pk, 'output' AS via FROM resources r, json_each(r.output_ids) je WHERE je.value=? "
                 " UNION "
-                " SELECT r.pk FROM resources r, json_each(r.comment_ids) je WHERE je.value=?)",
+                " SELECT r.pk, 'comment' AS via FROM resources r, json_each(r.comment_ids) je WHERE je.value=?",
                 (pk, pk),
             ).fetchall()
-            return [r["pk"] for r in rows]
+            return [{"pk": r["pk"], "via": r["via"]} for r in rows]
         except Exception:
             # 老版本 SQLite 无 json_each 时退化为空（谱系父块隐藏）
             logger.warning("[storage] json_each 反查失败（SQLite 版本过低？）")
@@ -611,11 +595,12 @@ class ResourceStorage:
             ).fetchall()
             output_ids = json.loads(row["output_ids"] or "[]")
             comment_ids = json.loads(row["comment_ids"] or "[]")
-            parent_pks = self._parent_pks(cur, pk)
+            parent_rows = self._parent_pks(cur, pk)
             outputs = self._summaries_by_pks(cur, output_ids)
-            self._mark_replies(cur, outputs)
             comments = self._summaries_by_pks(cur, comment_ids)
-            parents = self._summaries_by_pks(cur, parent_pks)
+            parents = self._summaries_by_pks(cur, [p["pk"] for p in parent_rows])
+            for s, p in zip(parents, parent_rows):
+                s["via"] = p["via"]
             cur.close()
 
         detail = self._row_to_summary(row)

@@ -31,7 +31,17 @@ function LineageRow({ r }: { r: ResourceSummary }) {
 const RL_LABEL: Record<string, string> = {
   link: "外部链接", image: "图片", video: "视频",
   quoted_tweet: "引用推文", retweeted_tweet: "转推来源", conversation_thread: "话题串",
+  reply_to: "回复对象",
 };
+
+/** 父块标题：按关系来源（via）× 子类型措辞——对话关系不说"产出" */
+function parentBlockTitle(parents: ResourceSummary[], childType: string): string {
+  const hasComment = parents.some(p => p.via === "comment");
+  const hasOutput = parents.some(p => p.via === "output");
+  if (hasComment && hasOutput) return "← 父资源";
+  if (hasComment) return childType === "tweet" ? "← 被回复的推文（父）" : "← 所属帖子（父）";
+  return childType === "comment" ? "← 所回复的评论（父）" : "← 由以下资源产出（父）";
+}
 
 function ResourceLinks({ links }: { links: ResourceLink[] }) {
   const images = links.filter(l => l.type === "image" && l.url);
@@ -218,36 +228,18 @@ export function ResourceDetail() {
             <div className="sec-label">谱系 · 产出的资源 {r.outputs?.length ?? 0} 条</div>
             {(r.parents?.length ?? 0) > 0 && (
               <div className="lineage-block">
-                <div className="lineage-title">← 由以下资源产出（父）</div>
+                <div className="lineage-title">{parentBlockTitle(r.parents!, r.resource_type)}</div>
                 {r.parents.map(pr => <LineageRow key={pr.pk} r={pr} />)}
               </div>
             )}
             {(r.outputs?.length ?? 0) > 0 && (
               <div className="lineage-block">
                 <div className="lineage-title">↓ 产出（output_ids）</div>
-                {/* X 回复本体是 tweet 挂 output_ids（关系①），拆出来单独按"回复"渲染 */}
-                {r.outputs!.filter(or => !or.is_reply).map(or => <LineageRow key={or.pk} r={or} />)}
-                {(r.outputs!.filter(or => !or.is_reply).length === 0) &&
-                  <div className="card-hint">产出均为回复，见下方回复区块</div>}
+                {r.outputs.map(or => <LineageRow key={or.pk} r={or} />)}
                 {(r.outputs?.length ?? 0) >= 50 && <div className="card-hint">仅显示前 50 条</div>}
               </div>
             )}
-            {(r.outputs ?? []).some(or => or.is_reply) && (
-              <div className="lineage-block">
-                <div className="lineage-title">↩ 回复（推文回复，挂 output_ids）</div>
-                {r.outputs!.filter(or => or.is_reply).map(c => (
-                  <Link to={`/resources/${c.pk}`} key={c.pk} className="comment lineage-comment">
-                    <div className="comment-head">
-                      <span className="comment-author">{c.author?.display_name || c.author?.name || "匿名"}</span>
-                      {(c.analytics?.likes ?? 0) > 0 && <span className="sub" style={{ display: "inline-flex", alignItems: "center", gap: 3 }}><IconHeart size={11} />{fmtNum(c.analytics.likes)}</span>}
-                      {c.created && <span className="comment-time">{fmtDate(c.created)}</span>}
-                    </div>
-                    <div className="comment-body">{c.content}</div>
-                  </Link>
-                ))}
-              </div>
-            )}
-            {(r.parents?.length ?? 0) === 0 && (r.outputs?.length ?? 0) === 0 && (
+            {(r.parents?.length ?? 0) === 0 && (r.outputs?.length ?? 0) === 0 && (r.comments?.length ?? 0) === 0 && (
               <Empty>暂无关联资源（输入只是导航地址时不建档）</Empty>
             )}
           </div>
@@ -262,7 +254,8 @@ export function ResourceDetail() {
 
           {(r.comments?.length ?? 0) > 0 && (
             <div className="detail-sec">
-              <div className="sec-label">评论（comment_ids）· {r.comments.length} 条</div>
+              {/* X 回复与 reddit 评论同挂 comment_ids（对话类子节点）；推文语境叫"回复" */}
+              <div className="sec-label">{r.resource_type === "tweet" ? "回复" : "评论"}（comment_ids）· {r.comments.length} 条</div>
               {r.comments.slice(0, 50).map(c => (
                 <Link to={`/resources/${c.pk}`} key={c.pk} className="comment lineage-comment">
                   <div className="comment-head">

@@ -50,13 +50,15 @@ class Session:
         """browser 模式的页面对象"""
         return self.conn.page
 
-    async def save_resources(self, resources: List["Resource"], parent_resource=None) -> Dict[str, Any]:
+    async def save_resources(self, resources: List["Resource"], parent_resource=None,
+                             relation: str | None = None) -> Dict[str, Any]:
         """actor 的 extract 产出即存即落库。
 
         parent_resource：本次采集的输入建档（keyword/page/主推文），单父或父列表——
-        先落库，产出 pk 追加进其 output_ids（词谱系/查询谱系由此串联）"""
+        先落库，子项 pk 追加进其关系数组（词谱系/查询谱系由此串联）
+        relation：子项关系显式声明（"comment" = 对话类，挂 comment_ids），缺省按子项类型路由"""
         return await self.storage.save_resources(
-            resources, self.session_id, self.actor_name, parent_resource
+            resources, self.session_id, self.actor_name, parent_resource, relation
         )
 
     def get_data_dir(self) -> Path:
