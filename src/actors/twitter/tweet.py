@@ -349,7 +349,26 @@ class TwitterTweetActor(BaseActor):
             }
 
     async def _extract_tweet_from_page(self, session, url: str) -> Optional[Resource]:
-        """从页面元素提取推文内容"""
+        """提取焦点推文：优先 TweetDetail GraphQL payload（已在 visit 导航期间收集，
+        note_tweet 长文全文 + 精确计数），payload 未到手再回退 DOM 提取"""
+        focal_id = url.rstrip('/').split('/')[-1].split('?')[0]
+
+        # 宽限等待：TweetDetail 可能晚于 goto 返回
+        for _ in range(8):
+            if self._reply_payloads:
+                break
+            await asyncio.sleep(0.5)
+
+        for tr in self._collect_detail_tweets(self._reply_payloads):
+            if tr.get('rest_id') == focal_id:
+                logger.info("[TwitterTweetActor] 焦点推文走 TweetDetail payload 提取")
+                return self._build_tweet_resource(tr)
+
+        logger.info("[TwitterTweetActor] payload 中未找到焦点推文，回退 DOM 提取")
+        return await self._extract_tweet_from_dom(session, url)
+
+    async def _extract_tweet_from_dom(self, session, url: str) -> Optional[Resource]:
+        """回退：从页面元素提取推文内容（payload 不可用时）"""
         try:
             # 获取推文文本
             selectors = [
@@ -458,7 +477,7 @@ class TwitterTweetActor(BaseActor):
             resource = Resource(
                 id=tweet_id,
                 resource_url=url,
-                resource_content=content[:1000],
+                resource_content=content,
                 resource_author_name=author_name,
                 resource_author_display_name=author_display_name,
                 resource_author_url=author_url,
@@ -746,7 +765,7 @@ class TwitterTweetActor(BaseActor):
             resource = Resource(
                 id=article_id,
                 resource_url=url,
-                resource_content=content[:5000],  # 文章可能更长
+                resource_content=content,  # 文章正文不截断
                 resource_author_name=author_name,
                 resource_author_display_name=author_display_name,
                 resource_author_url=author_url,
@@ -844,7 +863,7 @@ class TwitterTweetActor(BaseActor):
             id=tweet_id,
             resource_type="tweet",
             resource_url=f"https://x.com/{screen_name}/status/{tweet_id}",
-            resource_content=content[:1000],
+            resource_content=content,
             resource_platform="X/Twitter",
             resource_author_name=screen_name,
             resource_author_display_name=user_core.get('name', ''),

@@ -287,7 +287,7 @@ class TwitterRandomReadingActor(BaseActor):
             return Resource(
                 id=tweet_result.get('rest_id', ''),
                 resource_url=f"https://x.com/{screen_name}/status/{tweet_result.get('rest_id', '')}",
-                resource_content=content[:5000],  # 文章可能更长
+                resource_content=content,  # 正文不截断
                 resource_type="article",
                 description=title,
                 resource_platform="X/Twitter",
@@ -335,7 +335,7 @@ class TwitterRandomReadingActor(BaseActor):
         return Resource(
             id=tweet_result.get('rest_id', ''),
             resource_url=f"https://x.com/{screen_name}/status/{tweet_result.get('rest_id', '')}",
-            resource_content=content[:1000],
+            resource_content=content,
             resource_type="tweet",
             resource_platform="X/Twitter",
             resource_author_name=screen_name,

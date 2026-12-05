@@ -243,7 +243,7 @@ class RedditPostActor(BaseActor):
             resource = Resource(
                 id=post_id,
                 resource_url=url,
-                resource_content=full_content[:1500],
+                resource_content=full_content,
                 resource_type="post",
                 resource_platform="Reddit",
                 resource_author_name=author_name,
