@@ -34,6 +34,9 @@ class WebPageActor(BaseActor):
         },
         "params": [],
     }
+    # 重抓：库内 page 资源 → run(url=resource_url) + extract
+    refetch = {"platform": "web", "resource_types": ["page"],
+               "action": "extract", "url_to": "url"}
 
     def setup_actions(self):
         """注册所有业务 Actions（create/status/close 已并入生命周期）"""

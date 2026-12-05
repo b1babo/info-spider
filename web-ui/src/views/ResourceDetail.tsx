@@ -1,5 +1,5 @@
-// 资源详情：谱系（父 → 本资源 → 产出 → 评论）+ 相关链接 + 指标 + 增长历史 + 原始 JSON + 删除
-import { useState } from "react";
+// 资源详情：谱系（父 → 本资源 → 产出 → 评论）+ 相关链接 + 指标 + 增长历史 + 原始 JSON + 删除 + 重新获取
+import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api } from "../api/client";
 import { useApi } from "../hooks/useApi";
@@ -8,9 +8,10 @@ import { typeMeta, metricsFor } from "../lib/resourceTypes";
 import { fmtNum, fmtDate, fmtTime } from "../lib/format";
 import { Loading, ErrorState, Empty, CopyButton, ConfirmDialog } from "../components/ui";
 import { HistoryChart } from "../components/charts";
+import { RunModal } from "../components/RunModal";
 import { useToast } from "../components/Toast";
 import { IconBack, IconExternal, IconHeart, IconReply, IconTrash } from "../components/icons";
-import type { ResourceSummary, ResourceLink } from "../api/types";
+import type { ActorInfo, ProfileInfo, RefetchInfo, ResourceSummary, ResourceLink } from "../api/types";
 
 /** 谱系区块里的可跳转资源行 */
 function LineageRow({ r }: { r: ResourceSummary }) {
@@ -158,6 +159,32 @@ export function ResourceDetail() {
   const [confirmDel, setConfirmDel] = useState(false);
   const [cascade, setCascade] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  // 重新获取：进页即解析（404 = 该类型不支持，按钮置灰）；点击时补拉 actor 与 profile 列表
+  const [plan, setPlan] = useState<RefetchInfo | null>(null);
+  const [planDone, setPlanDone] = useState(false);
+  const [refetchActor, setRefetchActor] = useState<ActorInfo | null>(null);
+  const [refetchProfiles, setRefetchProfiles] = useState<ProfileInfo[]>([]);
+  const [refetchOpen, setRefetchOpen] = useState(false);
+  const [refetchBusy, setRefetchBusy] = useState(false);
+
+  useEffect(() => {
+    setPlan(null); setPlanDone(false); setRefetchOpen(false);
+    api.refetchPlan(pk!).then(setPlan).catch(() => setPlan(null)).finally(() => setPlanDone(true));
+  }, [pk]);
+
+  const openRefetch = async () => {
+    if (!plan) return;
+    setRefetchBusy(true);
+    try {
+      const [actor, profs] = await Promise.all([api.actor(plan.actor), api.profiles()]);
+      setRefetchActor(actor);
+      setRefetchProfiles(profs.profiles ?? []);
+      setRefetchOpen(true);
+    } catch (e) {
+      showToast(`无法打开重抓弹层：${(e as Error).message}`);
+    }
+    setRefetchBusy(false);
+  };
 
   const doDelete = async (resourcePk: number) => {
     setDeleting(true);
@@ -206,6 +233,10 @@ export function ResourceDetail() {
           <span className="mono" style={{ fontSize: 12, color: "var(--text-3)" }}>
             #{r.pk} <CopyButton text={String(r.pk)} doneMsg="已复制 pk" />
           </span>
+          <button className="btn sm" onClick={openRefetch} disabled={!plan || refetchBusy}
+                  title={planDone && !plan ? "该资源类型不支持重抓（没有匹配的 actor 声明）" : "重跑采集并更新本资源（预填运行弹层，一键完成）"}>
+            ↻ 重新获取
+          </button>
           <button className="btn sm danger" onClick={() => setConfirmDel(true)} disabled={deleting}>
             <IconTrash size={12} />删除
           </button>
@@ -381,6 +412,18 @@ export function ResourceDetail() {
             )}
           </div>
         </ConfirmDialog>
+      )}
+
+      {/* 重新获取弹层：refetch 解析结果预填参数，自动串 run → action → close */}
+      {refetchOpen && refetchActor && plan && (
+        <RunModal
+          actor={refetchActor}
+          profiles={refetchProfiles}
+          initial={{ url: plan.url, params: plan.params }}
+          auto={{ action: plan.action }}
+          onClose={() => setRefetchOpen(false)}
+          onDone={page.reload}
+        />
       )}
     </div>
   );

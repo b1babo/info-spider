@@ -2,7 +2,7 @@
 import type {
   ActionRun, ActorInfo, ActorStatsItem, BrowserExeInfo, CompositionStats, CreateProfileRequest,
   GrowthStats, KeywordStat, LineageItem, Paged, ProfileDetail, ProfileInfo,
-  ResourceDetail, ResourceSummary, RunRequest, SessionHistoryItem, SessionInfo, Stats, DailySeries,
+  ResourceDetail, ResourceSummary, RefetchInfo, RunRequest, SessionHistoryItem, SessionInfo, Stats, DailySeries,
   UpdateProfileRequest,
 } from "./types";
 
@@ -85,6 +85,7 @@ export const api = {
     sort?: string; limit?: number; offset?: number;
   }) => request<Paged<ResourceSummary>>(`/api/resources${qs(params)}`),
   resource: (pk: number | string) => request<ResourceDetail>(`/api/resources/${pk}`),
+  refetchPlan: (pk: number | string) => request<RefetchInfo>(`/api/resources/${pk}/refetch`),
   updateResource: (pk: number, body: { hashtags: string[] }) =>
     request<{ pk: number; hashtags: string[] }>(`/api/resources/${pk}`, {
       method: "PUT", body: JSON.stringify(body),

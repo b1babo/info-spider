@@ -66,7 +66,7 @@ src/
 
 ### BaseActor (`src/actors/base.py`)
 
-- 类属性：`actor_name` / `actor_description` / `mode`（`"browser"` 或 `"api"`）/ `run_schema`（run 初始化参数 schema：`params`（与 action params_schema 同构）+ 可选 `url` 条目 + `requires_any`；缺省按 mode 推导 —— browser 要求 url、api 忽略 url。**约定：入口 URL 一律由 actor 构建，不作为输入暴露**——语义参数必填（`query`/`username`/`subreddit`/`tweet_url` 等，init 拼出固定入口，入口写进 actor_description）或常量入口（trending/random_reading 零参数）；`url` 键只保留给"目标即任意 URL"的 actor（web_page_actor）。url 键缺省与 `"url": None` 等价。run 端点建连接前按它预检，缺必填直接 400；Web UI 运行弹层按它渲染表单
+- 类属性：`actor_name` / `actor_description` / `mode`（`"browser"` 或 `"api"`）/ `run_schema`（run 初始化参数 schema：`params`（与 action params_schema 同构）+ 可选 `url` 条目 + `requires_any`；缺省按 mode 推导 —— browser 要求 url、api 忽略 url。**约定：入口 URL 一律由 actor 构建，不作为输入暴露**——语义参数必填（`query`/`username`/`subreddit`/`tweet_url` 等，init 拼出固定入口，入口写进 actor_description）或常量入口（trending/random_reading 零参数）；`url` 键只保留给"目标即任意 URL"的 actor（web_page_actor）。url 键缺省与 `"url": None` 等价。run 端点建连接前按它预检，缺必填直接 400；Web UI 运行弹层按它渲染表单）/ `refetch`（可选重抓声明：`{platform, resource_types, action, url_to}`——本 actor 能单独重抓哪类资源，资源详情页"重新获取"按它解析 run 方式后自动串 run→action→close，url_to 为 `"url"` 写 run 顶层 url 键否则为 params 键名；执行不经过新端点）
 - `setup_actions()` 中 `register_action(name, handler, description, params_schema, result_schema)` 注册业务 action（`result_schema`：返回值键 → {type, description}，暴露给 `GET /api/actors` 供 agent/MCP 做 outputSchema 映射；缺省只声明 `status` 键）
 - handler 签名：`async def handler(self, session, params) -> Dict`，返回至少含 `"status"`
 - 生命周期：`async def init(self, session, params)`（默认：有 url 则导航；可覆写做登录/搜索页跳转）、`async def cleanup(self, session)`（停止标志位；**不要**自己关 page，连接由 SessionManager 收）
@@ -93,6 +93,7 @@ GET  /api/profiles        GET /api/profiles/{name}         POST /api/profiles/{n
 POST /api/profiles        PUT /api/profiles/{name}         # 新增/编辑：文本化写回 config.yaml 并热加载
 GET /api/browser-exe      # 本机 msedge/chrome 完整路径（PATH → App Paths 注册表 → 常见安装位），UI 启动命令注释用
 GET  /api/resources       GET /api/resources/{pk}     # 条件：platform/actor/resource_type(逗号多选)/q(内容·描述·作者·标签·URL)/author/first_seen与created各自after·before(ISO日期)/min_likes/min_views/min_captures/has_comments/has_outputs
+GET  /api/resources/{pk}/refetch     # 重抓方式解析：按 actor 的 refetch 声明匹配 (platform, resource_type) → {actor, mode, action, url, params}；无匹配/资源无URL → 404（UI 按钮置灰）；comment 行自动上溯父资源；只解析不建 session
 PUT  /api/resources/{pk}  # 编辑资源（目前支持 hashtags；空数组 = 清空）
 DELETE /api/resources/{pk}?cascade=   # 删 1 条或连同产出/评论闭包
 GET  /api/stats           GET /api/stats/daily?days=30

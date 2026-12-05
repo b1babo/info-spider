@@ -54,6 +54,17 @@ export interface ActorInfo {
   actions: ActionInfo[];
 }
 
+/** 重抓方式解析（GET /api/resources/{pk}/refetch）：actor 的 refetch 声明匹配结果，
+ * 前端据此预填运行弹层并自动串 run → action → close */
+export interface RefetchInfo {
+  resource_pk: number;
+  actor: string;
+  mode: "browser" | "api";
+  action: string;
+  url: string | null;
+  params: Record<string, unknown>;
+}
+
 export interface SessionInfo {
   session_id: string;
   actor: string;

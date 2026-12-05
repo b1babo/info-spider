@@ -577,6 +577,33 @@ class ResourceStorage:
         import asyncio
         return await asyncio.to_thread(self._detail_sync, pk)
 
+    def _refetch_source_sync(self, pk: int) -> Optional[Dict[str, Any]]:
+        """重抓解析用的资源元数据（platform/resource_type/url）。
+        comment 行无独立入口：自动上溯到所属父资源（帖子详情页天然含评论），返回父的元数据。"""
+        cols = "pk, platform, resource_type, resource_url"
+        with self.db.lock:
+            cur = self.db.conn.cursor()
+            row = cur.execute(f"SELECT {cols} FROM resources WHERE pk=?", (pk,)).fetchone()
+            if not row:
+                cur.close()
+                return None
+            result = dict(row)
+            if row["resource_type"] == "comment":
+                parents = self._parent_pks(cur, pk)
+                comment_parents = [p["pk"] for p in parents if p["via"] == "comment"]
+                if comment_parents:
+                    prow = cur.execute(
+                        f"SELECT {cols} FROM resources WHERE pk=?", (comment_parents[0],)
+                    ).fetchone()
+                    if prow:
+                        result = dict(prow)
+            cur.close()
+        return result
+
+    async def get_refetch_source(self, pk: int) -> Optional[Dict[str, Any]]:
+        import asyncio
+        return await asyncio.to_thread(self._refetch_source_sync, pk)
+
     async def daily(self, days: int = 30) -> Dict[str, Any]:
         import asyncio
         return await asyncio.to_thread(self.daily_sync, days)

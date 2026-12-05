@@ -54,6 +54,9 @@ class TwitterTweetActor(BaseActor):
              "description": "推文/文章 URL，如 https://x.com/Kristof_Poland/status/2075539011502817493"},
         ],
     }
+    # 重抓：库内 tweet/article 资源 → run(tweet_url=resource_url) + visit
+    refetch = {"platform": "x", "resource_types": ["tweet", "article"],
+               "action": "visit", "url_to": "tweet_url"}
 
     def setup_actions(self):
         """注册所有单条推文业务 Actions（close 已并入 cleanup 生命周期）"""

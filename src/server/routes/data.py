@@ -1,8 +1,9 @@
-"""数据路由：/resources（查询 + 编辑 + 删除）· /stats · /actions-log"""
+"""数据路由：/resources（查询 + 编辑 + 删除 + 重抓解析）· /stats · /actions-log"""
 from typing import Optional
 
 from fastapi import APIRouter, Depends, Query
 
+from src.actors.registry import ActorRegistry
 from src.server.deps import get_storage
 from src.storage import Storage
 from src.server import errors
@@ -49,6 +50,37 @@ async def get_resource(pk: int, storage: Storage = Depends(get_storage)):
     if not detail:
         raise errors.ResourceNotFound(f"Resource not found: pk={pk}")
     return detail
+
+
+@router.get("/resources/{pk}/refetch")
+async def resource_refetch(pk: int, storage: Storage = Depends(get_storage)):
+    """解析该资源的重抓方式：按 actor 的 refetch 声明匹配 (platform, resource_type)，
+    返回 {actor, mode, action, url, params}——前端据此预填运行弹层并自动串
+    run → action → close。只做解析不建 session；无匹配能力 → 404（按钮置灰）。"""
+    src = await storage.resources.get_refetch_source(pk)
+    if not src:
+        raise errors.ResourceNotFound(f"Resource not found: pk={pk}")
+
+    for acls in ActorRegistry.discover().values():
+        rule = getattr(acls, "refetch", None)
+        if not rule:
+            continue
+        if rule.get("platform") != src["platform"]:
+            continue
+        if src["resource_type"] not in (rule.get("resource_types") or []):
+            continue
+        if not src["resource_url"]:
+            break  # 声明匹配但资源无 URL（如派生行），无法重抓
+        url_to = rule.get("url_to", "url")
+        return {
+            "resource_pk": src["pk"],
+            "actor": acls.actor_name,
+            "mode": getattr(acls, "mode", "browser"),
+            "action": rule.get("action", ""),
+            "url": src["resource_url"] if url_to == "url" else None,
+            "params": {} if url_to == "url" else {url_to: src["resource_url"]},
+        }
+    raise errors.ResourceNotFound(f"该资源类型不支持重抓: {src['platform']}/{src['resource_type']}")
 
 
 @router.delete("/resources/{pk}")

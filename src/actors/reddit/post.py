@@ -30,6 +30,9 @@ class RedditPostActor(BaseActor):
              "description": "帖子URL，如 https://www.reddit.com/r/ClaudeAI/comments/1uts1ra/..."},
         ],
     }
+    # 重抓：库内 post 资源 → run(post_url=resource_url) + visit
+    refetch = {"platform": "reddit", "resource_types": ["post"],
+               "action": "visit", "url_to": "post_url"}
 
     def setup_actions(self):
         """注册所有单个帖子相关的业务 Actions（close 已并入 cleanup 生命周期）"""

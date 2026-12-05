@@ -37,6 +37,14 @@ class BaseActor:
     #  "requires_any": [name, ...]}   （列出的 url/params 至少提供一个，如 search 系的 ["query", "url"]）
     # url.default = 语义固定的入口页（如 x.com/home），init 缺省回退到它 → agent 可零参数运行
     run_schema: Optional[Dict[str, Any]] = None
+    # 重抓声明（可选）：本 actor 能单独重抓哪类资源。资源详情页"重新获取"按钮按它解析
+    # 运行方式（GET /api/resources/{pk}/refetch），执行仍走既有 run → action → close 三原语。
+    # 缺省 = 不支持。结构：
+    # {"platform": "x",              # 匹配资源的 platform slug
+    #  "resource_types": ["tweet"],  # 匹配的资源类型列表
+    #  "action": "visit",            # 重抓时自动 invoke 的业务 action（须已注册）
+    #  "url_to": "tweet_url"}        # 资源 URL 灌进哪：值为 "url" 写 run 顶层 url 键，否则为 params 键名
+    refetch: Optional[Dict[str, Any]] = None
 
     def __init__(self):
         self._actions: Dict[str, Dict[str, Any]] = {}
