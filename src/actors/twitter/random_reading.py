@@ -7,7 +7,7 @@ from typing import List, Dict, Any
 from playwright.async_api import Response
 
 from src.actors.base import BaseActor
-from src.models import Resource, Author, Analytics
+from src.models import Resource, Author, Analytics, ResourceLink
 from src import utils
 
 import jmespath
@@ -214,7 +214,13 @@ class TwitterRandomReadingActor(BaseActor):
                     entry_id = entry.get("entryId", "")
                     if entry_id.startswith("tweet"):
                         tweet_result = jmespath.search('content.itemContent.tweet_results.result', entry)
-                        tweets.append(self._extract_tweet_data(tweet_result))
+                        if not tweet_result:
+                            continue
+                        # 转推 wrapper：legacy.retweeted_status_result 指向原推文，记 retweeted_tweet 溯源
+                        if tweet_result.get('legacy', {}).get("retweeted_status_result", {}):
+                            tweets.append(self._extract_share_tweet_data(tweet_result))
+                        else:
+                            tweets.append(self._extract_tweet_data(tweet_result))
         return tweets
 
     def _extract_tweet_data(self, tweet_result) -> Resource:
@@ -226,7 +232,7 @@ class TwitterRandomReadingActor(BaseActor):
         if 'article' in tweet_result:
             return self._extract_article_data(tweet_result)
         else:
-            return self._extract_tweet_only_data(tweet_result)
+            return self._extract_original_tweet_data(tweet_result)
 
     def _extract_article_data(self, tweet_result) -> Resource:
         """提取文章数据"""
@@ -234,7 +240,7 @@ class TwitterRandomReadingActor(BaseActor):
             article = jmespath.search('article.article_results.result', tweet_result)
             if not article:
                 # 回退到推文处理
-                return self._extract_tweet_only_data(tweet_result)
+                return self._extract_original_tweet_data(tweet_result)
 
             # 提取用户信息
             user_result = tweet_result.get('core', {}).get('user_results', {}).get('result', {})
@@ -265,6 +271,12 @@ class TwitterRandomReadingActor(BaseActor):
             title = article.get('title', '') or ''
             summary = article.get('summary_text', '') or ''
 
+            # 封面图（与 twitter_article_actor 的列表提取一致）
+            links: List[ResourceLink] = []
+            cover_url = jmespath.search('cover_media.media_info.original_img_url', article)
+            if cover_url:
+                links.append(ResourceLink(type="image", url=cover_url))
+
             # 简化版文章内容提取（完整解析需要 Draft.js 处理）
             content_state = article.get('content_state', {})
             if content_state.get('blocks'):
@@ -293,17 +305,19 @@ class TwitterRandomReadingActor(BaseActor):
                 resource_platform="X/Twitter",
                 resource_author_name=screen_name,
                 resource_author_display_name=user_core.get('name', ''),
+                resource_links=links,
                 is_pinned=False,
                 analytics=analytics,
                 resource_create_time=legacy.get("created_at", "")
             )
         except Exception as e:
             logger.error(f"[提取文章数据失败: {e}")
-            return self._extract_tweet_only_data(tweet_result)
+            return self._extract_original_tweet_data(tweet_result)
 
-    def _extract_tweet_only_data(self, tweet_result) -> Resource:
-        """提取普通推文数据"""
-        # 提取用户信息
+    def _extract_common_tweet_data(self, tweet_result) -> Resource:
+        """提取推文公共数据（作者/分析指标/媒体·外链/标签，正文不截断）"""
+        tweet_id = tweet_result.get('rest_id', '')
+
         user_result = tweet_result.get('core', {}).get('user_results', {}).get('result', {})
         user_legacy = user_result.get('legacy', {})
         user_core = user_result.get('core', {})
@@ -318,29 +332,89 @@ class TwitterRandomReadingActor(BaseActor):
             following_count=user_legacy.get("following_count", 0)
         )
 
-        # 提取推文内容
         legacy = tweet_result.get('legacy', {})
         views = tweet_result.get('views', {})
 
         analytics = Analytics(
-            view_count=int(views.get("count", "0")),
+            view_count=int(views.get("count", "0") or 0),
             like_count=legacy.get("favorite_count", 0),
             reply_count=legacy.get("reply_count", 0),
-            share_count=legacy.get("retweet_count", 0)
+            share_count=legacy.get("retweet_count", 0),
+            bookmark_count=legacy.get("bookmark_count", 0),
+            referenced_count=legacy.get("quote_count", 0)
         )
+
+        links: List[ResourceLink] = []
+        extended_entities = legacy.get('extended_entities', {})
+        for media_item in extended_entities.get('media', []):
+            # photo/animated_gif → image（画廊同渲染），video → 最高码率 mp4 直链
+            mtype = "video" if media_item.get('type') == 'video' else "image"
+            murl = media_item.get('media_url_https', '')
+            if mtype == "video":
+                variants = media_item.get('video_info', {}).get('variants', [])
+                video_variants = [v for v in variants if v.get('content_type') == 'video/mp4']
+                if video_variants:
+                    murl = max(video_variants, key=lambda x: x.get('bitrate', 0))['url']
+            links.append(ResourceLink(type=mtype, url=murl))
+
+        hashtags = [ht.get('text', '') for ht in legacy.get('entities', {}).get('hashtags', [])]
+
+        for url_entity in legacy.get('entities', {}).get('urls', []):
+            links.append(ResourceLink(
+                type="link",
+                url=url_entity.get('url', ''),
+                expanded_url=url_entity.get('expanded_url', ''),
+            ))
 
         note_tweet = tweet_result.get('note_tweet', {}).get('note_tweet_results', {}).get('result', {})
         content = note_tweet.get("text", "") if note_tweet.get("text", "") else legacy.get("full_text", "")
 
         return Resource(
-            id=tweet_result.get('rest_id', ''),
-            resource_url=f"https://x.com/{screen_name}/status/{tweet_result.get('rest_id', '')}",
+            id=tweet_id,
+            resource_url=f"https://x.com/{screen_name}/status/{tweet_id}",
             resource_content=content,
             resource_type="tweet",
             resource_platform="X/Twitter",
-            resource_author_name=screen_name,
-            resource_author_display_name=user_core.get('name', ''),
+            resource_author_name=author.author_name,
+            resource_author_display_name=author.author_display_name,
+            resource_author_url=author.author_url,
+            resource_links=links,
+            hashtags=hashtags,
             is_pinned=False,
             analytics=analytics,
             resource_create_time=legacy.get("created_at", "")
         )
+
+    def _extract_original_tweet_data(self, tweet_result) -> Resource:
+        """提取原创推文数据（引用推文只记 URL 溯源进 resource_links，不建嵌套资源）"""
+        resource = self._extract_common_tweet_data(tweet_result)
+        resource.resource_type = "tweet"
+
+        quoted_status_result = tweet_result.get('quoted_status_result', {}).get("result", {})
+        if quoted_status_result != {}:
+            quoted = self._extract_common_tweet_data(quoted_status_result)
+            if quoted.id:
+                resource.resource_links.append(ResourceLink(
+                    type="quoted_tweet",
+                    url=quoted.resource_url,
+                    author=quoted.resource_author_name,
+                ))
+
+        return resource
+
+    def _extract_share_tweet_data(self, tweet_result) -> Resource:
+        """提取转推推文数据（类型统一为 tweet，转推来源记入 resource_links）"""
+        resource = self._extract_common_tweet_data(tweet_result)
+        resource.resource_type = "tweet"
+
+        retweeted_status_result = tweet_result.get('legacy', {}).get("retweeted_status_result", {}).get("result", {})
+        if retweeted_status_result != {}:
+            shared_tweet = self._extract_common_tweet_data(retweeted_status_result)
+            if shared_tweet.id:
+                resource.resource_links.append(ResourceLink(
+                    type="retweeted_tweet",
+                    url=shared_tweet.resource_url,
+                    author=shared_tweet.resource_author_name,
+                ))
+
+        return resource
