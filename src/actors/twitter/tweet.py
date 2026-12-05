@@ -117,16 +117,21 @@ class TwitterTweetActor(BaseActor):
         self.current_tweet_url = ""  # run 时由 init 从参数写入
         self.resources: List[Resource] = []
         self.reply_resources: List[Resource] = []  # 回复推文（visit 时以主推文为父入库）
-        self._reply_payloads: List[dict] = []  # visit 期间收集的 TweetDetail 原始响应
+        self._reply_payloads: List[dict] = []  # 导航期间收集的 TweetDetail 原始响应（init 挂收集器，init/visit 共用）
+        self._collector_attached = False  # TweetDetail 收集器是否已挂（每 session 挂一次，跨 invoke 复用）
         self.detected_type: Optional[str] = None  # 'tweet' 或 'article'
 
     async def init(self, session, params: Dict[str, Any]) -> Dict[str, Any]:
-        """会话初始化：导航到 run 传入的推文 status 页（visit 可零参数直接抽取）"""
+        """会话初始化：导航到 run 传入的推文 status 页（visit 可零参数直接抽取）。
+
+        TweetDetail 收集器必须先于导航挂上——这样 init 这次加载的首屏 payload 直接有效，
+        visit 无需重复导航（省一次页面加载，也不虚增目标推文的 view_count）"""
         tweet_url = (params.get("tweet_url") or "").strip()
         if not tweet_url:
             return {"status": "error", "message": "tweet_url is required"}
 
         self.current_tweet_url = tweet_url
+        self._attach_detail_collector(session)
         logger.info(f"[init] 导航到推文页: {tweet_url}")
         await session.page.goto(tweet_url, timeout=60000)
         await asyncio.sleep(2)
@@ -152,40 +157,48 @@ class TwitterTweetActor(BaseActor):
 
         logger.info(f"[TwitterTweetActor] Visiting: {tweet_url}")
 
-        # 回复数据收集器：必须在 goto 前注册 —— TweetDetail 首屏响应在导航期间就返回，
-        # 事后注册会错过（与 twitter_user/search actor 同一教训）
-        self._reply_payloads = []
+        # 重置状态
+        self.resources = []
+        self.reply_resources: List[Resource] = []
+        self.detected_type = None
 
-        async def collect_reply_payload(response: Response):
-            if "TweetDetail" not in response.url:
-                return
-            if "application/json" not in response.headers.get("content-type", ""):
-                return
-            try:
-                self._reply_payloads.append(await response.json())
-            except Exception:
-                pass
-
-        session.page.on("response", collect_reply_payload)
+        # 复用判定：同一 tab 已在目标推文页且 init 导航期间首屏 payload 已到手 → 不再重复导航
+        # （TweetDetail 响应在导航期间就返回，收集器已在 init 挂上，init 那次加载即是有效数据）
+        target_id = tweet_url.rstrip('/').split('/')[-1].split('?')[0]
+        on_target = bool(target_id) and target_id in (session.page.url or "")
+        reuse_payloads = on_target and bool(self._reply_payloads)
+        if not reuse_payloads:
+            # 换目标或无 payload：重置收集数据，重新导航（收集器幂等挂载）
+            self._reply_payloads = []
+            self._attach_detail_collector(session)
 
         try:
-            # 重置状态
-            self.resources = []
-            self.reply_resources: List[Resource] = []
-            self.detected_type = None
+            if reuse_payloads:
+                logger.info("[TwitterTweetActor] 页面已在目标推文且首屏 payload 已收集，跳过重复导航")
+                # 类型直接从 payload 判定（与 detect_type 同判据：tweetResult 含 article 即文章）
+                for p in self._reply_payloads:
+                    result = jmespath.search('data.tweetResult.result', p)
+                    if result and isinstance(result, dict) and 'article' in result:
+                        self.detected_type = "article"
+                        break
+                    if result or jmespath.search('data.threaded_conversation_with_injections_v2', p):
+                        self.detected_type = "tweet"
+                        break
+                if not self.detected_type:
+                    self.detected_type = "tweet"  # payload 在手但结构未识别，按推文兜底
+            else:
+                # 1. 启用响应拦截进行类型检测
+                self._setup_type_detection(session)
 
-            # 1. 启用响应拦截进行类型检测
-            self._setup_type_detection(session)
+                # 2. 访问页面
+                await session.page.goto(tweet_url, timeout=60000)
+                await asyncio.sleep(3)
 
-            # 2. 访问页面
-            await session.page.goto(tweet_url, timeout=60000)
-            await asyncio.sleep(3)
-
-            # 等待页面加载
-            try:
-                await session.page.wait_for_selector('[data-testid="tweet"]', timeout=10000)
-            except:
-                logger.warning("Tweet selector not found, page may have loaded differently")
+                # 等待页面加载
+                try:
+                    await session.page.wait_for_selector('[data-testid="tweet"]', timeout=10000)
+                except:
+                    logger.warning("Tweet selector not found, page may have loaded differently")
 
             # 3. 根据检测到的类型提取内容
             if self.detected_type == "article":
@@ -197,7 +210,8 @@ class TwitterTweetActor(BaseActor):
 
             # 4. 保存数据并返回结果（即存即落库）：回复以主推文为父入库
             storage_stats = await self._persist(session)
-            self.reply_resources = []  # 已落库，cleanup 不再重复
+            self.resources = []      # 已落库，清空避免 cleanup 重复保存（重复 UPDATE 会虚增 capture_count 与快照）
+            self.reply_resources = []
             if storage_stats:
                 logger.info(f"[TwitterTweetActor] 保存完成: added={storage_stats['added']}, updated={storage_stats['updated']}")
 
@@ -213,11 +227,28 @@ class TwitterTweetActor(BaseActor):
                 "message": str(e),
                 "url": tweet_url
             }
-        finally:
+        # 收集器不摘除：跨 invoke 复用（再次 visit 直接用已有 payload），session 关闭时随 page 释放
+
+    def _attach_detail_collector(self, session):
+        """注册 TweetDetail 响应收集器（每 session 幂等挂一次）。
+
+        必须在 goto 前注册——首屏 TweetDetail 响应在导航期间就返回，
+        事后注册会错过（与 twitter_user/search actor 同一教训）"""
+        if self._collector_attached:
+            return
+
+        async def collect_reply_payload(response: Response):
+            if "TweetDetail" not in response.url:
+                return
+            if "application/json" not in response.headers.get("content-type", ""):
+                return
             try:
-                session.page.remove_listener("response", collect_reply_payload)
+                self._reply_payloads.append(await response.json())
             except Exception:
                 pass
+
+        session.page.on("response", collect_reply_payload)
+        self._collector_attached = True
 
     def _setup_type_detection(self, session):
         """设置类型检测响应拦截器"""
@@ -886,6 +917,17 @@ class TwitterTweetActor(BaseActor):
                 url=f"https://x.com/{parent_screen}/status/{parent_id}",
                 author=parent_screen,
             ))
+
+        # 引用溯源：quoted_status_result 记 quoted_tweet 链接（被引用已删/Tombstone 时跳过）
+        quoted_result = tr.get('quoted_status_result', {}).get('result', {})
+        if quoted_result:
+            quoted = self._build_tweet_resource(quoted_result)
+            if quoted.id:
+                resource.resource_links.append(ResourceLink(
+                    type="quoted_tweet",
+                    url=quoted.resource_url,
+                    author=quoted.resource_author_name,
+                ))
         return resource
 
     async def _attach_reply_to_link(self, resource: Resource):

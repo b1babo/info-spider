@@ -4,6 +4,7 @@
 """
 import asyncio
 import logging
+import re
 from typing import List, Dict, Any, Optional
 
 from src.actors.base import BaseActor
@@ -123,9 +124,17 @@ class RedditPostActor(BaseActor):
             # 重置状态
             self.resources = []
 
-            # 访问帖子页面
-            await session.page.goto(post_url, timeout=60000)
-            await asyncio.sleep(3)
+            # 复用判定：同一 tab 已在目标帖子页则不再重复导航
+            # （init 已导航过；纯 DOM 提取无需重新加载，省一次加载也不虚增 view_count）
+            m = re.search(r"/comments/([^/]+)", post_url)
+            target_id = m.group(1) if m else ""
+            on_target = bool(target_id) and target_id in (session.page.url or "")
+            if not on_target:
+                # 访问帖子页面
+                await session.page.goto(post_url, timeout=60000)
+                await asyncio.sleep(3)
+            else:
+                logger.info("[RedditPostActor] 页面已在目标帖子，跳过重复导航")
 
             # 等待帖子加载
             try:
@@ -151,6 +160,7 @@ class RedditPostActor(BaseActor):
                 storage_stats = None
                 if self.resources:
                     storage_stats = await session.save_resources(self.resources)
+                    self.resources = []  # 已落库，清空避免 cleanup 重复保存（重复 UPDATE 虚增 capture_count 与快照）
                     logger.info(f"[RedditPostActor] 保存完成: added={storage_stats.get('added', 0)}, skipped={storage_stats.get('skipped', 0)}")
 
                 return {
