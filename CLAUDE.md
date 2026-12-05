@@ -29,7 +29,7 @@ src/
 │   ├── base.py            # BaseActor：register_action / init / cleanup 生命周期
 │   ├── registry.py        # pkgutil 自动发现 src/actors/** 下的 BaseActor 子类
 │   ├── twitter/           # user, trending, random_reading, tweet, article
-│   ├── reddit/            # community, post
+│   ├── reddit/            # community, post, home/popular/search（feed_base 公共基类：列表卡片直接建档，search 的 query 建父 keyword 词谱系串联；评论留给 post actor 补全）
 │   ├── google/            # trends, suggest(api), search
 │   ├── bing/              # search
 │   ├── web/               # page(通用页面抽取，任意 URL)
