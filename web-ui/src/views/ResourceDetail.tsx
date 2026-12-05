@@ -27,7 +27,11 @@ function LineageRow({ r }: { r: ResourceSummary }) {
   );
 }
 
-/** 相关链接（raw.resource_links）：按 type 分桶——外链/视频/溯源 = 列表行（直达），image = 缩略图网格（点开原图） */
+/** 相关链接（raw.resource_links）：两类语义（CONTENT_LINK_TYPES/REF_LINK_TYPES）按 type 分桶——
+ *  内容组成：link/video = 列表行（直达），image = 缩略图网格（点开原图）；资源指涉 = 列表行（带来源作者） */
+/** 资源指涉类（镜像 src/models.py REF_LINK_TYPES）：引用/转推/话题串/回复对象——对象本身是推文资源 */
+const REF_LINK_TYPES = new Set(["quoted_tweet", "retweeted_tweet", "conversation_thread", "reply_to"]);
+
 const RL_LABEL: Record<string, string> = {
   link: "外部链接", image: "图片", video: "视频",
   quoted_tweet: "引用推文", retweeted_tweet: "转推来源", conversation_thread: "话题串",
@@ -52,8 +56,8 @@ function ResourceLinks({ links }: { links: ResourceLink[] }) {
       {rows.length > 0 && (
         <div className="rl-list">
           {rows.map((l, i) => {
-            // 溯源类（引用/转推/话题串）显示来源作者（推文链图标），其余显示域名（外链图标）
-            const traced = l.type !== "link";
+            // 资源指涉（REF_LINK_TYPES）显示来源作者（推文链图标），内容组成显示域名（外链图标）
+            const traced = REF_LINK_TYPES.has(l.type);
             const label = l.author ? `@${l.author}` : host(l.url);
             return (
               <a className="rl-row" key={i} href={l.url} target="_blank" rel="noreferrer" title={l.url}>

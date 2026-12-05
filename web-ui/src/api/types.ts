@@ -138,9 +138,12 @@ export interface AnalyticsSnapshot {
   rank: number;
 }
 
-/** 正文内链接实体（raw.resource_links）：type=link 外链 / image 图片 / video 视频 / quoted_tweet 等溯源推文 */
+/** 正文内链接实体（raw.resource_links）：混装两类语义，按常量组分桶（镜像 src/models.py）：
+ *  CONTENT_LINK_TYPES 内容组成（part-of）= link/image/video —— 对象不是资源，是内容自身的一部分
+ *  REF_LINK_TYPES 资源指涉（refers-to）= quoted_tweet/retweeted_tweet/conversation_thread/reply_to ——
+ *  对象本身是推文资源，有独立身份 */
 export interface ResourceLink {
-  type: string;      // link | image | video | quoted_tweet | retweeted_tweet | conversation_thread
+  type: string;      // CONTENT_LINK_TYPES 或 REF_LINK_TYPES 中的值
   url: string;      // 主地址（图片 CDN / 最高码率 mp4 / 展开后外链 / 溯源推文地址）
   expanded_url: string;
   author: string;    // 溯源条目的来源作者（非溯源为空）

@@ -82,8 +82,17 @@ view_count  like_count  reply_count  share_count  bookmark_count  referenced_cou
 
 `rank` = 位置类指标：搜索结果的 SERP 排名（第 1 名 = 1）、页面章节序号；非搜索类恒 0。
 （搜索位置原来错放在 urls 里，已迁入；原 `urls` + `resource_media` 已合并为
-`resource_links`（List[ResourceLink]，type = link/image/video/quoted_tweet/…）——
-从 content 提取的链接实体统一入口，渲染方式由 UI 按 type 分桶）
+`resource_links`（List[ResourceLink]）——从 content 提取的链接实体统一入口，渲染方式由 UI 按 type 分桶）
+
+**resource_links 的两类语义约定**（存储混装一个列表，models.py 常量组显式约定，UI 有镜像常量）：
+
+| 常量组 | type 值 | 范畴 | 写入方 |
+|---|---|---|---|
+| `CONTENT_LINK_TYPES` | link / image / video | 内容组成（part-of）：对象不是资源，是这条内容自身的一部分 | 跨平台通用（reddit/HN/PH 的外链与媒体同走此字段） |
+| `REF_LINK_TYPES` | quoted_tweet / retweeted_tweet / conversation_thread / reply_to | 资源指涉（refers-to）：对象本身是推文资源，有独立平台身份，可按 URL 解析到库内 pk | 仅 twitter actor |
+
+reply_to 兼有结构半边角色：回复关系的正向数组记在父行 comment_ids，子行没有 parent 字段，
+reply_to 链接是子行身上唯一的"我回复了谁"记录。
 
 ### 时间与统计
 

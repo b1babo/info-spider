@@ -78,6 +78,8 @@ src/
 
 **关系模型（定稿见 `docs/schema-design.md`）**：资源间的全部联系 = 两个正向 id 数组——`output_ids`（输入→输出：词生词、查询→结果、页→章节、评论→楼中楼）与 `comment_ids`（**对话类子节点**：reddit/HN 评论 + X 推文回复，行均入主表；X 回复行仍是 tweet 类型保全局身份，`save_resources` 以 `relation="comment"` 显式声明对话关系，缺省按子项类型路由）。没有关系表、没有 comments 附表。actor 采集时把输入建档为父资源（keyword/page/主推文），调 `session.save_resources(children, parent_resource=父)` 由 storage 维护数组；`keyword_id(词)` 让 suggest/search/trends 的同一个词命中同一行（词谱系跨平台串联）。
 
+**resource_links 两类语义约定**（存储混装，models.py 常量组显式约定）：`CONTENT_LINK_TYPES`（link/image/video，内容组成 part-of，对象非资源，reddit/HN/PH 通用）与 `REF_LINK_TYPES`（quoted_tweet/retweeted_tweet/conversation_thread/reply_to，资源指涉 refers-to，对象是推文资源，仅 twitter 写入）。
+
 ## HTTP API
 
 业务接口统一挂 `/api` 前缀；`/health` 留在根路径供存活探测。

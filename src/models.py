@@ -38,13 +38,28 @@ class Author(BaseModel):
     description: str = ""
 
 
+# resource_links 混装两类语义，按常量组分桶（存储仍是一个列表，不拆字段；
+# UI/agent 消费时以此为准，web-ui 侧有镜像常量，见 docs/schema-design.md）：
+CONTENT_LINK_TYPES = frozenset({
+    "link", "image", "video",
+})  # 内容组成（part-of）：对象不是资源，是这条内容自身的一部分；
+    # 跨平台通用——reddit/HN/product_hunt 的外链与媒体也存 resource_links
+REF_LINK_TYPES = frozenset({
+    "quoted_tweet",       # 引用了谁
+    "retweeted_tweet",    # 转的是谁
+    "conversation_thread",  # 线程前文
+    "reply_to",           # 回复了谁（兼是子行身上唯一的"我回复了谁"记录——结构关系记在父行 comment_ids，子行没有 parent 字段）
+})  # 资源指涉（refers-to）：对象本身是一条推文资源，有独立平台身份，可按 URL 解析到库内 pk；仅 twitter actor 写入
+
+
 class ResourceLink(MyBase):
-    """从 resource content 中提取的链接实体（正文外链/图片/视频/引用溯源，
-    twitter entities 家族同构归一）。渲染方式（画廊/列表/溯源）由 UI 按 type 分桶"""
-    type: str = ""            # link | image | video | quoted_tweet | retweeted_tweet | conversation_thread
+    """从 resource content 中提取的链接实体（twitter entities 家族同构归一）。
+    type 分属两类语义（见上方常量组）：CONTENT_LINK_TYPES 内容组成 / REF_LINK_TYPES 资源指涉。
+    渲染方式（画廊/列表/溯源）由 UI 按 type 分桶"""
+    type: str = ""            # CONTENT_LINK_TYPES 或 REF_LINK_TYPES 中的值
     url: str = ""             # 主地址（图片 CDN / 最高码率 mp4 / 展开后外链 / 溯源推文地址）
     expanded_url: str = ""    # twitter t.co 展开地址（仅 link 有意义）
-    author: str = ""          # 溯源条目的来源作者（非溯源为空）
+    author: str = ""          # 溯源条目（REF_LINK_TYPES）的来源作者（内容组成为空）
 
 
 # resource_type 只描述"我是什么"，必填枚举（见 docs/schema-design.md）：
