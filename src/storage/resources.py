@@ -205,19 +205,30 @@ class ResourceStorage:
         if pk is not None:
             # 更新已有资源（最新值覆盖 + capture_count+1；数组不动）
             row = cur.execute(
-                "SELECT capture_count, resource_type FROM resources WHERE pk=?", (pk,)
+                "SELECT capture_count, resource_type, length(resource_content) AS content_len "
+                "FROM resources WHERE pk=?", (pk,)
             ).fetchone()
             new_type = r.resource_type
             old_type = row["resource_type"] if row else ""
             # tweet → article 允许升级覆盖，反向不降级（二者同源，id 相同）
             if old_type == "article" and new_type == "tweet":
                 new_type = "article"
+            # 内容防降级：article 行不被更短正文覆盖——列表/时间线里的文章卡片只有
+            # 标题+摘要壳（推文壳更是只剩 t.co 链接），全文靠详情接口逐篇抓；
+            # 更长正文（逐篇重抓/补抓全文）照常覆盖
+            keep_old_content = (old_type == "article"
+                                and len(r.resource_content or "") <= (row["content_len"] if row else 0))
+            if keep_old_content:
+                logger.info(f"[storage] article pk={pk} 新正文不比现文长，跳过内容覆盖"
+                            f"（现 {row['content_len']} 字符，新 {len(r.resource_content or '')} 字符）")
             update_values = [
                 ("resource_type", new_type),
                 ("resource_url", r.resource_url),
                 ("url_normalized", url_norm),
-                ("resource_content", r.resource_content),
-                ("description", r.description),
+                *([] if keep_old_content else [
+                    ("resource_content", r.resource_content),
+                    ("description", r.description),
+                ]),
                 ("author_name", r.resource_author_name),
                 ("author_display_name", r.resource_author_display_name),
                 ("author_url", r.resource_author_url),

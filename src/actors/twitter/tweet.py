@@ -11,6 +11,7 @@ import jmespath
 from playwright.async_api import Response
 
 from src.actors.base import BaseActor
+from src.actors.twitter.article import draftjs_to_markdown
 from src.models import Resource, Author, Analytics, ResourceLink
 from src.utils import HumanUtils
 
@@ -175,30 +176,22 @@ class TwitterTweetActor(BaseActor):
         try:
             if reuse_payloads:
                 logger.info("[TwitterTweetActor] 页面已在目标推文且首屏 payload 已收集，跳过重复导航")
-                # 类型直接从 payload 判定（与 detect_type 同判据：tweetResult 含 article 即文章）
-                for p in self._reply_payloads:
-                    result = jmespath.search('data.tweetResult.result', p)
-                    if result and isinstance(result, dict) and 'article' in result:
-                        self.detected_type = "article"
-                        break
-                    if result or jmespath.search('data.threaded_conversation_with_injections_v2', p):
-                        self.detected_type = "tweet"
-                        break
-                if not self.detected_type:
-                    self.detected_type = "tweet"  # payload 在手但结构未识别，按推文兜底
+                # 类型直接从 payload 判定（文章优先，判据与 _scan_payloads_for_type 一致）
+                self.detected_type = self._scan_payloads_for_type(target_id) or "tweet"
             else:
-                # 1. 启用响应拦截进行类型检测
-                self._setup_type_detection(session)
-
-                # 2. 访问页面
+                # 1. 访问页面（收集器已在上方挂好，TweetDetail 响应在导航期间返回）
                 await session.page.goto(tweet_url, timeout=60000)
-                await asyncio.sleep(3)
 
-                # 等待页面加载
-                try:
-                    await session.page.wait_for_selector('[data-testid="tweet"]', timeout=10000)
-                except:
-                    logger.warning("Tweet selector not found, page may have loaded differently")
+                # 2. 轮询等待 payload 到手后按其判型（bounded，最长 12s）。
+                #    旧实现在响应到达前就快照检测结果，文章页必然误判成推文（正文只剩 t.co 链接）
+                self.detected_type = await self._detect_type_from_payloads(target_id)
+
+                # 3. 推文页等首屏元素；文章页没有 tweetText，不傻等
+                if self.detected_type != "article":
+                    try:
+                        await session.page.wait_for_selector('[data-testid="tweet"]', timeout=5000)
+                    except Exception:
+                        logger.warning("Tweet selector not found, page may have loaded differently")
 
             # 3. 根据检测到的类型提取内容
             if self.detected_type == "article":
@@ -238,57 +231,68 @@ class TwitterTweetActor(BaseActor):
             return
 
         async def collect_reply_payload(response: Response):
-            if "TweetDetail" not in response.url:
+            if "/graphql/" not in response.url:
                 return
             if "application/json" not in response.headers.get("content-type", ""):
                 return
             try:
-                self._reply_payloads.append(await response.json())
+                data = await response.json()
             except Exception:
-                pass
+                return
+            # 文章详情可能不在 TweetDetail op 里（TweetResultByRestId 等同样带 tweetResult）：
+            # 凡带 tweetResult / threaded 结构的 payload 都收集，判型与正文共用；
+            # _collect_detail_tweets 只认 threaded 结构，多余形状不影响回复提取
+            if ("TweetDetail" in response.url
+                    or jmespath.search('data.tweetResult.result', data) is not None
+                    or jmespath.search('data.threaded_conversation_with_injections_v2', data) is not None):
+                self._reply_payloads.append(data)
 
         session.page.on("response", collect_reply_payload)
         self._collector_attached = True
 
-    def _setup_type_detection(self, session):
-        """设置类型检测响应拦截器"""
-        detected_type = None
+    def _scan_payloads_for_type(self, focal_id: str) -> Optional[str]:
+        """单轮扫描已收集 payload 判型。
 
-        async def detect_type(response: Response):
-            nonlocal detected_type
-            if detected_type:  # 已经检测到类型，不再处理
-                return
+        文章优先（article 命中任何 payload 即判文章——文章详情可能晚于推文壳到达，
+        不能先到先判）；焦点推文结构齐备且无 article → tweet；证据不足 → None"""
+        article_hit = False
+        tweet_hit = False
+        for p in self._reply_payloads:
+            result = jmespath.search('data.tweetResult.result', p)
+            if isinstance(result, dict):
+                if 'article' in result:
+                    article_hit = True
+                elif result.get('rest_id') == focal_id:
+                    tweet_hit = True
+            threaded_results = jmespath.search(
+                'data.threaded_conversation_with_injections_v2.instructions[].entries[].'
+                'content.itemContent.tweet_results.result', p) or []
+            for r in threaded_results:
+                if isinstance(r, dict) and r.get('rest_id') == focal_id:
+                    if 'article' in r:
+                        article_hit = True
+                    else:
+                        tweet_hit = True
+        if article_hit:
+            return "article"
+        if tweet_hit:
+            return "tweet"
+        return None
 
-            content_type = response.headers.get("content-type", "")
-            if "application/json" not in content_type:
-                return
-            if "/graphql/" not in response.url:
-                return
+    async def _detect_type_from_payloads(self, focal_id: str, timeout: float = 12.0) -> str:
+        """轮询扫描 payload 判型（bounded）。
 
-            try:
-                data = await response.json()
-                # 检测文章字段
-                result = jmespath.search('data.tweetResult.result', data)
-                if result and isinstance(result, dict) and 'article' in result:
-                    detected_type = "article"
-                    logger.info(f"[TwitterTweetActor] Type detection: ARTICLE")
-                else:
-                    # 检查是否是普通推文
-                    if result or jmespath.search('data.threaded_conversation_with_injections_v2', data):
-                        detected_type = "tweet"
-                        logger.info(f"[TwitterTweetActor] Type detection: TWEET")
-            except Exception as e:
-                logger.debug(f"[TwitterTweetActor] Type detection error: {e}")
-
-        session.page.on("response", detect_type)
-
-        # 等待一小段时间让检测完成
-        async def wait_for_detection():
-            await asyncio.sleep(2)
-            self.detected_type = detected_type
-
-        # 创建后台任务等待检测
-        asyncio.create_task(wait_for_detection())
+        超时按 tweet 兜底（推文提取链路自己还会从 payload/DOM 补抓）"""
+        loop = asyncio.get_event_loop()
+        deadline = loop.time() + timeout
+        while True:
+            t = self._scan_payloads_for_type(focal_id)
+            if t:
+                return t
+            if loop.time() >= deadline:
+                logger.warning(f"[TwitterTweetActor] 判型超时（{timeout}s），按推文处理")
+                return "tweet"
+            await asyncio.sleep(0.5)
 
     async def _extract_tweet(self, session, url: str, extract_replies: bool = False,
                            max_replies: int = 20) -> Dict[str, Any]:
@@ -544,8 +548,31 @@ class TwitterTweetActor(BaseActor):
             logger.error(f"[TwitterTweetActor] Error extracting article: {e}")
             return None
 
+    def _find_article_result_with_body(self, data: dict) -> Optional[dict]:
+        """从 payload 中定位含完整正文（content_state.blocks 非空）的 article tweet result"""
+        candidates = []
+        result = jmespath.search('data.tweetResult.result', data)
+        if isinstance(result, dict):
+            candidates.append(result)
+        candidates.extend(jmespath.search(
+            'data.threaded_conversation_with_injections_v2.instructions[].entries[].'
+            'content.itemContent.tweet_results.result', data) or [])
+        for r in candidates:
+            if isinstance(r, dict) and 'article' in r:
+                blocks = jmespath.search('article.article_results.result.content_state.blocks', r)
+                if blocks:
+                    return r
+        return None
+
     async def _fetch_article_data_via_api(self, session, url: str) -> Optional[dict]:
         """通过API拦截获取文章数据"""
+        # visit 导航期间的 TweetDetail 响应大概率已带完整正文，先复用，避免二次导航
+        for p in self._reply_payloads:
+            result = self._find_article_result_with_body(p)
+            if result:
+                logger.info("[TwitterTweetActor] 复用已收集 payload 中的完整文章数据")
+                return result
+
         article_result = None
         api_event = asyncio.Event()
 
@@ -631,12 +658,12 @@ class TwitterTweetActor(BaseActor):
             content_state = article.get('content_state', {}) or {}
             media_entities = article.get('media_entities', []) or []
 
-            # 重建正文 Markdown
+            # 重建正文 Markdown（与 twitter_article_actor 同一 Draft.js 重建器：
+            # 标题/列表/代码块/内联链接图片，比纯文本拼接保真）
             body_md = ""
+            inline_media: List[ResourceLink] = []
             if content_state.get('blocks'):
-                # 这里需要一个函数来将draftjs转换为markdown
-                # 为了简化，我们先尝试提取纯文本
-                body_md = self._extract_text_from_blocks(content_state.get('blocks', []))
+                body_md, inline_media = draftjs_to_markdown(content_state, media_entities)
 
             # 拼接完整内容
             parts = []
@@ -649,11 +676,12 @@ class TwitterTweetActor(BaseActor):
 
             resource_content = "\n\n".join(parts).strip()
 
-            # 提取媒体（封面图）
+            # 提取媒体（封面图 + 正文内联图片）
             links = []
             cover_url = jmespath.search('cover_media.media_info.original_img_url', article)
             if cover_url:
                 links.append(ResourceLink(type="image", url=cover_url))
+            links.extend(inline_media)
 
             resource = Resource(
                 id=tweet_rest_id,
@@ -685,39 +713,6 @@ class TwitterTweetActor(BaseActor):
             'author_display_name': user_core.get('name', ''),
             'author_url': f"https://x.com/{name}" if name else ''
         }
-
-    def _extract_text_from_blocks(self, blocks: list) -> str:
-        """从content_state blocks提取文本内容"""
-        texts = []
-        for block in blocks:
-            if isinstance(block, dict):
-                block_type = block.get('type', '')
-                if block_type == 'text':
-                    # 提取文本块内容
-                    inline_text_ranges = block.get('inlineTextRanges', [])
-                    text = ''.join([r.get('text', '') for r in inline_text_ranges])
-                    texts.append(text)
-                elif block_type == 'paragraph':
-                    # 处理段落
-                    inline_text_ranges = block.get('inlineTextRanges', [])
-                    text = ''.join([r.get('text', '') for r in inline_text_ranges])
-                    if text:
-                        texts.append(text)
-                elif block_type == 'header':
-                    # 处理标题
-                    text = block.get('text', '')
-                    if text:
-                        texts.append(f"## {text}")
-                elif block_type == 'image':
-                    # 处理图片
-                    alt_text = block.get('altText', '')
-                    texts.append(f"[图片: {alt_text}]" if alt_text else "[图片]")
-                elif block_type == 'video':
-                    texts.append("[视频]")
-                elif block_type == 'divider':
-                    texts.append("---")
-
-        return '\n\n'.join(texts)
 
     async def _extract_article_from_dom(self, session, url: str) -> Optional[Resource]:
         """回退方法：从DOM提取文章内容（简化版）"""

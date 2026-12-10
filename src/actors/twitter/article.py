@@ -28,14 +28,17 @@ class TwitterArticleActor(BaseActor):
 
     actor_name = "twitter_article_actor"
     actor_description = (
-        "Twitter/X 文章（Article）抓取Actor：列表+逐篇正文 · 固定入口 "
-        "https://x.com/<username>/articles"
+        "Twitter/X 长文（Article）抓取Actor：按作者批量抓长文——先收集文章列表元数据，"
+        "再逐篇打开详情抓完整正文（Draft.js 重建为 Markdown）· "
+        "固定入口 https://x.com/<username>/articles，输入是作者用户名（不含 @）；"
+        "抓单篇文章请改用 twitter_tweet_actor（传 x.com/<user>/status/<id> 链接，自动识别文章并抓全文）"
     )
     mode = "browser"
     # run 初始化：username 必填（入口 URL 由 actor 固定构建，不是输入项）
     run_schema = {
         "params": [
-            {"name": "username", "type": "string", "required": True, "description": "用户名（不含 @，如 elonmusk）"},
+            {"name": "username", "type": "string", "required": True,
+             "description": "作者用户名（不含 @，如 elonmusk；不要传整条 status 链接）"},
         ],
     }
 
@@ -93,6 +96,10 @@ class TwitterArticleActor(BaseActor):
         if not username:
             return {"status": "error",
                     "message": "username is required"}
+        if "/" in username or username.startswith("http"):
+            return {"status": "error",
+                    "message": (f"username 应为纯用户名（不含 @ 和路径），收到: {username}。"
+                                "抓单篇文章请改用 twitter_tweet_actor，传 x.com/<user>/status/<id> 链接")}
         self.username = username
         url = f"https://x.com/{username}/articles"
 
