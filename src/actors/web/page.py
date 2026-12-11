@@ -1,8 +1,9 @@
 """
 Web Page Actor - 任意网页正文抽取（通用，与站点无关）
 
-访问指定 URL（run 时必填），抽取 title、meta description、H2 章节，
-保存为 Resource 记录（page + page_section，章节 pk 进 page 的 output_ids）。
+访问指定 URL（run 时必填），抽取页面元数据（JSON-LD / og:* / citation_* → 作者、
+发布时间、关键词）、正文全文（语义容器优先，段落密度兜底）、首个 H2 前引言与
+H2 章节，保存为 Resource 记录（page + page_section，章节 pk 进 page 的 output_ids）。
 
 搜索类 actor（google/bing）不再提供页面抽取——本 actor 是它的唯一入口。
 """
@@ -22,7 +23,7 @@ class WebPageActor(BaseActor):
     actor_name = "web_page_actor"
     actor_description = (
         "任意网页正文抽取（浏览器模式）：访问指定 URL，"
-        "抽取 title / meta description / H2 章节 → page + page_section"
+        "抽取元数据（作者/发布时间/关键词）+ 正文全文 + H2 章节 → page + page_section"
     )
     mode = "browser"
     # 入口即目标页面：url 必填（无固定入口，与搜索 actor 的 query 驱动不同）
@@ -44,39 +45,55 @@ class WebPageActor(BaseActor):
         self.register_action(
             "extract",
             self.action_extract,
-            description="抽取当前页面并落库（page + page_section，章节进 page 的 output_ids）",
+            description="抽取当前页面并落库（page + page_section：元数据作者/发布时间/关键词、全文进 page，引言与 H2 章节进 page 的 output_ids）",
             params_schema={
                 "params": [
                     {"name": "max_sections", "type": "integer", "required": False, "default": 20}
                 ]
-            }
-        ,
-    result_schema={
+            },
+            result_schema={
                 "status": {
-                        "type": "string",
-                        "description": "success | error"
+                    "type": "string",
+                    "description": "success | error"
                 },
                 "url": {
-                        "type": "string",
-                        "description": "抽取的页面 URL"
+                    "type": "string",
+                    "description": "抽取的页面 URL"
                 },
                 "title": {
-                        "type": "string",
-                        "description": "页面标题"
+                    "type": "string",
+                    "description": "页面标题（og:title / JSON-LD headline 优先）"
                 },
                 "meta_description": {
-                        "type": "string",
-                        "description": "meta description"
+                    "type": "string",
+                    "description": "页面描述（og:description / meta description）"
+                },
+                "author": {
+                    "type": "string",
+                    "description": "作者（JSON-LD author / citation_author / article:author）"
+                },
+                "published_at": {
+                    "type": "string",
+                    "description": "发布时间（ISO 8601，来自 datePublished / article:published_time 等）"
+                },
+                "hashtags": {
+                    "type": "array",
+                    "description": "关键词标签（keywords / article:tag 拆分）"
+                },
+                "full_text_chars": {
+                    "type": "integer",
+                    "description": "正文全文长度（已入库 page 的 resource_content）"
                 },
                 "section_count": {
-                        "type": "integer",
-                        "description": "章节数（章节已入库为 page_section，挂在 page 的 output_ids 下）"
+                    "type": "integer",
+                    "description": "H2 章节数（引言 (lead) 与章节已入库为 page_section，挂在 page 的 output_ids 下）"
                 },
                 "storage_stats": {
-                        "type": "object",
-                        "description": "落库统计 {total, added, updated, skipped}"
+                    "type": "object",
+                    "description": "落库统计 {total, added, updated, skipped}"
                 }
-        },)
+            },
+        )
 
     # ===== 生命周期 =====
 
